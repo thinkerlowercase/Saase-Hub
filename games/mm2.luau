@@ -5,11 +5,11 @@ local function setupMain(hub, state)
     local UserInputService = game:GetService("UserInputService")
     local CollectionService = game:GetService("CollectionService")
     local player = Players.LocalPlayer
-    local cfg = {autoGrab = false, enabled = false, radius = 150, closest = false, color = {255,255,255}}
+    local cfg = {autoGrab = false, enabled = false, knifeEnabled = false, radius = 150, closest = false, color = {255,255,255}}
     local path = "Saase hub/66654135.main.json"
     pcall(function()
         local saved = game:GetService("HttpService"):JSONDecode(readfile(path))
-        for _, key in {"autoGrab", "enabled", "closest"} do
+        for _, key in {"autoGrab", "enabled", "knifeEnabled", "closest"} do
             if type(saved[key]) == "boolean" then cfg[key] = saved[key] end
         end
         if type(saved.radius) == "number" then cfg.radius = math.clamp(saved.radius,25,600) end
@@ -33,6 +33,8 @@ local function setupMain(hub, state)
         callback = function(value) cfg.autoGrab = value; save() end})
     tab:CreateToggle({name = "Sheriff gun silent aim", value = cfg.enabled,
         callback = function(value) cfg.enabled = value; save() end})
+    tab:CreateToggle({name = "Knife throw silent aim", value = cfg.knifeEnabled,
+        callback = function(value) cfg.knifeEnabled = value; save() end})
     tab:CreateToggle({name = "Target closest to mouse", value = cfg.closest,
         callback = function(value) cfg.closest = value; save() end})
     tab:CreateSlider({name = "Circle radius", range = {25,600}, increment = 5, value = cfg.radius,
@@ -79,23 +81,38 @@ local function setupMain(hub, state)
         local gun = player.Character:FindFirstChild("Gun")
         return gun and gun:IsA("Tool") and gun:FindFirstChild("Shoot") and gun or nil
     end
+    local function heldKnife()
+        if not state.active() or not aliveRoot() or state.role(player) ~= "Murderer" then return nil end
+        local knife = player.Character:FindFirstChild("Knife")
+        local events = knife and knife:FindFirstChild("Events")
+        return knife and knife:IsA("Tool") and events and events:FindFirstChild("KnifeThrown") and knife or nil
+    end
+    local function activeWeapon()
+        local gun = cfg.enabled and heldGun()
+        if gun then return gun, "gun" end
+        local knife = cfg.knifeEnabled and heldKnife()
+        if knife then return knife, "knife" end
+        return nil
+    end
     local target
     local targetReason = "Waiting for the murderer"
     local rayParams = RaycastParams.new()
     rayParams.FilterType = Enum.RaycastFilterType.Exclude
-    local function chooseTarget(origin)
+    local function chooseTarget(origin, kind)
         local camera = workspace.CurrentCamera
         if not camera then return nil end
         local center = UserInputService:GetMouseLocation()
         local best, distance = nil, math.huge
-        targetReason = "Waiting for the murderer"
+        targetReason = kind == "knife" and "Waiting for a living target" or "Waiting for the murderer"
         for _, other in Players:GetPlayers() do
-            if other ~= player and other:GetAttribute("Alive") == true and state.role(other) == "Murderer" then
+            local role = state.role(other)
+            local validRole = kind == "knife" and role and role ~= "Murderer" or kind == "gun" and role == "Murderer"
+            if other ~= player and other:GetAttribute("Alive") == true and validRole then
                 local char = other.Character
                 local humanoid = char and char:FindFirstChildOfClass("Humanoid")
                 local head = char and char:FindFirstChild("Head")
                 if head and humanoid and humanoid.Health > 0 and not char:FindFirstChildOfClass("ForceField") then
-                    targetReason = "Murderer is outside the circle"
+                    targetReason = "Target is outside the circle"
                     local point, visible = camera:WorldToScreenPoint(head.Position)
                     local d = (Vector2.new(point.X,point.Y)-center).Magnitude
                     local score = not cfg.closest and target == head and -1 or d
@@ -123,7 +140,7 @@ local function setupMain(hub, state)
     end
     local getUps = getupvalues or (debug and debug.getupvalues)
     local setUp = setupvalue or (debug and debug.setupvalue)
-    local attachments, attachedGun, hookError = {}, nil, nil
+    local attachments, attachedGun, attachedKind, hookError = {}, nil, nil, nil
     local metrics = {shots = 0, redirected = 0, errors = 0, reason = "Waiting for a shot"}
     local function detach()
         for _, record in attachments do
@@ -133,17 +150,19 @@ local function setupMain(hub, state)
         end
         table.clear(attachments)
         attachedGun = nil
+        attachedKind = nil
     end
-    local function redirect(gun, args)
-        if not hub.alive or not cfg.enabled or heldGun() ~= gun then
-            metrics.reason = "No active equipped gun"; return args
+    local function redirect(gun, kind, args)
+        local equipped, equippedKind = activeWeapon()
+        if not hub.alive or equipped ~= gun or equippedKind ~= kind then
+            metrics.reason = "No active equipped weapon"; return args
         end
         local origin = typeof(args[1]) == "CFrame" and args[1].Position
             or typeof(args[1]) == "Vector3" and args[1] or nil
         if not origin or (typeof(args[2]) ~= "CFrame" and typeof(args[2]) ~= "Vector3") then
             metrics.reason = "Unexpected shot arguments: "..typeof(args[1])..", "..typeof(args[2]); return args
         end
-        local selected = chooseTarget(origin)
+        local selected = chooseTarget(origin, kind)
         if selected then
             args[2] = typeof(args[2]) == "CFrame" and CFrame.new(selected.Position) or selected.Position
             metrics.redirected += 1
@@ -153,28 +172,30 @@ local function setupMain(hub, state)
         end
         return args
     end
-    local function attach(gun)
+    local function attach(gun, kind)
         if not gun then return end
         if type(getgc) ~= "function" or type(getUps) ~= "function" or type(setUp) ~= "function" then
             hookError = "Required function APIs unavailable"; return
         end
-        local client = gun:FindFirstChild("GunClient")
-        local remote = gun:FindFirstChild("Shoot")
+        local client = gun:FindFirstChild(kind == "knife" and "KnifeClient" or "GunClient")
+        local original = kind == "knife" and gun:FindFirstChild("Events") or gun
+        local remoteName = kind == "knife" and "KnifeThrown" or "Shoot"
+        local remote = original and original:FindFirstChild(remoteName)
         if not client or not remote or not remote:IsA("RemoteEvent") then return end
         local shootProxy = {}
         function shootProxy:FireServer(...)
             metrics.shots += 1
             local args = table.pack(...)
-            local ok, result = pcall(redirect,gun,args)
+            local ok, result = pcall(redirect,gun,kind,args)
             if ok then args = result else metrics.errors += 1; metrics.reason = tostring(result) end
             return remote:FireServer(table.unpack(args,1,args.n))
         end
         local proxy = setmetatable({}, {__index = function(_,key)
-            if key == "Shoot" then return shootProxy end
-            local value = gun[key]
-            if type(value) == "function" then return function(_,...) return value(gun,...) end end
+            if key == remoteName then return shootProxy end
+            local value = original[key]
+            if type(value) == "function" then return function(_,...) return value(original,...) end end
             return value
-        end, __newindex = function(_,key,value) gun[key] = value end})
+        end, __newindex = function(_,key,value) original[key] = value end})
         local ok, err = pcall(function()
             for _, fn in getgc() do
                 if type(fn) == "function" and (not islclosure or islclosure(fn)) then
@@ -183,9 +204,9 @@ local function setupMain(hub, state)
                         local upsOk, ups = pcall(getUps,fn)
                         if upsOk then
                             for index, value in ups do
-                                if value == gun then
+                                if value == original then
                                     setUp(fn,index,proxy)
-                                    table.insert(attachments,{fn=fn,index=index,proxy=proxy,original=gun})
+                                    table.insert(attachments,{fn=fn,index=index,proxy=proxy,original=original})
                                 end
                             end
                         end
@@ -194,7 +215,7 @@ local function setupMain(hub, state)
             end
         end)
         if not ok then hookError = tostring(err) end
-        if #attachments > 0 then attachedGun = gun; hookError = nil end
+        if #attachments > 0 then attachedGun = gun; attachedKind = kind; hookError = nil end
     end
     local grabbing, nextGrab, returnRoot, returnFrame = false, 0, nil, nil
     local function restorePosition()
@@ -247,18 +268,20 @@ local function setupMain(hub, state)
     end
     local retry, lastStatus, lastGrabStatus = 0,nil,nil
     hub:Connect(RunService.RenderStepped,function(dt)
-        local gun = heldGun()
-        if attachedGun and (attachedGun ~= gun or not cfg.enabled) then detach() end
+        local gun, kind = activeWeapon()
+        if attachedGun and (attachedGun ~= gun or attachedKind ~= kind) then detach() end
         retry += dt
-        if cfg.enabled and gun and not attachedGun and retry >= 2 then retry = 0; attach(gun) end
+        if gun and not attachedGun and retry >= 2 then retry = 0; attach(gun, kind) end
         local camera = workspace.CurrentCamera
-        circle.Visible = cfg.enabled and gun ~= nil and camera ~= nil
+        circle.Visible = gun ~= nil and camera ~= nil
         local mouse = UserInputService:GetMouseLocation()
         circle.Position = UDim2.fromOffset(mouse.X,mouse.Y)
         circle.Size = UDim2.fromOffset(cfg.radius*2,cfg.radius*2)
         stroke.Color = color()
-        local text = not cfg.enabled and "Silent aim: off" or not gun and "Silent aim: equip the gun during a round"
-            or attachedGun and ("Silent aim: "..metrics.reason) or ("Silent aim: "..(hookError or "attaching..."))
+        local label = kind == "knife" and "Knife aim: " or "Silent aim: "
+        local text = not cfg.enabled and not cfg.knifeEnabled and "Silent aim: off"
+            or not gun and "Silent aim: equip an enabled weapon during a round"
+            or attachedGun and (label..metrics.reason) or (label..(hookError or "attaching..."))
         if text ~= lastStatus then lastStatus = text; status:Set(text) end
         local grabText = not cfg.autoGrab and "Auto grab: off" or grabbing and "Auto grab: collecting gun"
             or gunOwned() and "Auto grab: you have the gun" or "Auto grab: waiting for the gun to drop"
