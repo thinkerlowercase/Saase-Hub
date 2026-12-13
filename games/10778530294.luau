@@ -27,12 +27,13 @@ return function(ui)
     local gunConfig = require(game.ReplicatedStorage.GunKit.GunConfig)
     local fireRemote = game.ReplicatedStorage.GunNet.Fire
     local gunScript = localPlayer.PlayerScripts:FindFirstChild("GunClient")
-    local cfg = {enabled = false, radius = 150, color = {255, 255, 255}}
+    local cfg = {enabled = false, radius = 150, color = {255, 255, 255}, closest = false}
     local configPath = "Saase hub/" .. tostring(game.GameId) .. ".firearms.json"
     pcall(function()
         if isfile(configPath) then
             local saved = game:GetService("HttpService"):JSONDecode(readfile(configPath))
             if type(saved.enabled) == "boolean" then cfg.enabled = saved.enabled end
+            if type(saved.closest) == "boolean" then cfg.closest = saved.closest end
             if type(saved.radius) == "number" then cfg.radius = math.clamp(saved.radius, 25, 600) end
             if type(saved.color) == "table" and #saved.color == 3 then
                 local valid = true
@@ -65,6 +66,8 @@ return function(ui)
     local function color() return Color3.fromRGB(cfg.color[1], cfg.color[2], cfg.color[3]) end
     aimTab:CreateToggle({name = "Silent aim (firearms only)", value = cfg.enabled,
         callback = function(v) cfg.enabled = v; saveAim() end})
+    aimTab:CreateToggle({name = "Target closest to you (players and drones)", value = cfg.closest,
+        callback = function(v) cfg.closest = v; saveAim() end})
     aimTab:CreateSlider({name = "Circle radius", range = {25, 600}, increment = 5, value = cfg.radius,
         suffix = " px", callback = function(v) cfg.radius = v; saveAim() end})
     aimTab:CreateColorPicker({name = "Circle color", color = color(), callback = function(v)
@@ -90,7 +93,9 @@ return function(ui)
         local camera = workspace.CurrentCamera
         if not camera or not equipped or not weapon then return nil end
         local center = camera.ViewportSize / 2
-        local best, distance = nil, cfg.radius
+        local best, distance = nil, math.huge
+        local root = localPlayer.Character and localPlayer.Character:FindFirstChild("HumanoidRootPart")
+        local playerOrigin = root and root.Position or origin
         rayParams.FilterDescendantsInstances = {localPlayer.Character, camera}
         for _, other in Players:GetPlayers() do
             local character = other.Character
@@ -99,9 +104,10 @@ return function(ui)
             if other ~= localPlayer and humanoid and humanoid.Health > 0 and head and not character:FindFirstChildOfClass("ForceField") then
                 local point, onScreen = camera:WorldToViewportPoint(head.Position)
                 local d = (Vector2.new(point.X, point.Y) - center).Magnitude
-                if onScreen and d < distance and (head.Position-origin).Magnitude <= (weapon.Range or 2000) then
+                local score = cfg.closest and (head.Position-playerOrigin).Magnitude or d
+                if onScreen and d <= cfg.radius and score < distance and (head.Position-origin).Magnitude <= (weapon.Range or 2000) then
                     local hit = workspace:Raycast(origin, head.Position-origin, rayParams)
-                    if not hit or hit.Instance:IsDescendantOf(character) then best, distance = head, d end
+                    if not hit or hit.Instance:IsDescendantOf(character) then best, distance = head, score end
                 end
             end
         end
@@ -113,9 +119,10 @@ return function(ui)
                     if part and part:IsA("BasePart") then
                         local point, onScreen = camera:WorldToViewportPoint(part.Position)
                         local d = (Vector2.new(point.X, point.Y)-center).Magnitude
-                        if onScreen and d < distance and (part.Position-origin).Magnitude <= (weapon.Range or 2000) then
+                        local score = cfg.closest and (part.Position-playerOrigin).Magnitude or d
+                        if onScreen and d <= cfg.radius and score < distance and (part.Position-origin).Magnitude <= (weapon.Range or 2000) then
                             local hit = workspace:Raycast(origin, part.Position-origin, rayParams)
-                            if not hit or hit.Instance:IsDescendantOf(drone) then best, distance = part, d end
+                            if not hit or hit.Instance:IsDescendantOf(drone) then best, distance = part, score end
                         end
                     end
                 end
