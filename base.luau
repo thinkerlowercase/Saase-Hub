@@ -17,7 +17,7 @@ function Base.new(gameName)
     local self = setmetatable({alive = true, connections = {}, marks = {},
         options = {players = true, names = true, inventory = true, drones = true,
             nameMode = "Display name", font = "Gotham", distance = 10000, antiAfk = false,
-            backgroundFile = "logo.png", backgroundOpacity = 25, backgroundEnabled = true},
+            backgroundFile = "logo.png", backgroundOpacity = 10, backgroundEnabled = true},
         started = os.clock()}, {__index = Base})
     env.SaaseHub = self
     self.configPath = "Saase hub/" .. tostring(game.GameId) .. ".json"
@@ -98,6 +98,7 @@ function Base.new(gameName)
     self.gui.Name = "SaaseHubESP"
     self.gui.ResetOnSpawn = false
     self.gui.Parent = (gethui and gethui()) or game:GetService("CoreGui")
+    self.scripts = self.window:CreateTab({name = "Scripts", icon = "code"})
     local tab = self.window:CreateTab({name = "Player ESP", icon = "users"})
     local function toggle(name, key)
         tab:CreateToggle({name = name, value = self.options[key], callback = function(v)
@@ -326,5 +327,4 @@ function Base:Destroy()
 end
 
 return Base
-
 
