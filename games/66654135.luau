@@ -236,7 +236,7 @@ return function(hub)
     end
     hub:Update()
     save()
-    local main = loadstring(game:HttpGet("https://raw.githubusercontent.com/thinkerlowercase/Saase-Hub/main/games/mm2-main.luau"))()
+    local main = loadstring(game:HttpGet("https://raw.githubusercontent.com/thinkerlowercase/Saase-Hub/main/games/mm2-main.luau?v=" .. game:GetService("HttpService"):GenerateGUID(false)))()
     main(hub, {
         active = function() return roundActive end,
         role = function(player)
