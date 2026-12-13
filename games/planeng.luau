@@ -1,7 +1,7 @@
 -- PlaneNG collectible highlights, using the client's live sky target state.
 return function(hub)
     local HttpService = game:GetService("HttpService")
-    local cfg = {collectibles = true, mode = "Both", autoBuy = false, autoClaim = true, crashHeight = 5000}
+    local cfg = {collectibles = true, mode = "Both", autoBuy = false, autoClaim = true, crashHeight = 5000, autoCrash = false}
     local path = "Saase hub/" .. tostring(game.GameId) .. ".planeng.json"
     pcall(function()
         local saved = HttpService:JSONDecode(readfile(path))
@@ -19,7 +19,7 @@ return function(hub)
     local function save()
         pcall(function() writefile(path, HttpService:JSONEncode(cfg)) end)
     end
-    local tab = hub:CreateFunctionTab("Main", "gift")
+    local tab = hub:CreateFunctionTab("Main", "plane")
     local index = table.find(hub.functionChildren, tab)
     if index then table.remove(hub.functionChildren, index) end
     table.insert(hub.functionChildren, 1, tab)
@@ -31,10 +31,20 @@ return function(hub)
             hub:Update()
         end})
     end
+    tab:CreateSection({name = "Auto rewards & planes"})
     toggle("Auto buy next plane", "autoBuy")
     local buyStatus = tab:CreateText({text = "Auto buy: off"})
+    toggle("Auto claim rewards", "autoClaim")
+    local rewardStatus = tab:CreateText({text = "Rewards: loading"})
+    tab:CreateText({text = "Daily, missions & crash index. Xmas rewards are automatic."})
+    tab:CreateSection({name = "Ocean crash"})
+    toggle("Auto respawn & crash", "autoCrash")
+    local autoStatus = tab:CreateText({text = "Auto crash: off"})
+    tab:CreateText({text = "Respawns your equipped plane, dives, then repeats after the reward."})
     local crashStatus
     local crashBusy = false
+    local crashRewards = 0
+    local autoCycle = {phase = "off", completed = 0}
     local function oceanDivePose(craft, target, seaLevel)
         local rotation = CFrame.lookAt(Vector3.zero, Vector3.new(0, -1, 0), Vector3.zAxis)
         local lowest = 0
@@ -93,6 +103,10 @@ return function(hub)
             local pose = oceanDivePose(craft, target, ground.SeaLevel)
             local transform = pose * body.cf:Inverse()
             local debris = require(root.Sim.Debris)
+            require(root.Client.Controls).Reset({
+                throttle = 1, gear = craft.gearLever, flaps = craft.flaps, lights = craft.lights
+            })
+            craft.throttle = 1
             for _, piece in pairs(craft.bodies) do
                 local cf = transform * piece.cf
                 local center = cf:PointToWorldSpace(Vector3.new(piece.cx, piece.cy, piece.cz))
@@ -113,7 +127,7 @@ return function(hub)
                 piece.vel = Vector3.new(0, -500, 0)
                 piece.asleep, piece.still = false, 0
             end
-            crashStatus:Set("Ocean dive started — waiting for the game's crash reward")
+            crashStatus:Set("Diving at full throttle")
         end)
         if not ok and hub.alive then
             crashStatus:Set("Crash: " .. tostring(err):gsub("^.-:%d+: ", ""))
@@ -121,30 +135,111 @@ return function(hub)
         task.delay(3, function() crashBusy = false end)
         return ok, err
     end
-    tab:CreateButton({name = "Crash plane into ocean", callback = crashIntoWater})
+    tab:CreateButton({name = "Crash now", callback = crashIntoWater})
     tab:CreateSlider({name = "Ocean dive height", range = {1000, 15000}, increment = 500,
         value = cfg.crashHeight, suffix = " studs", callback = function(value)
             cfg.crashHeight = value
             save()
         end})
-    crashStatus = tab:CreateText({text = "Crash: launch a plane, then press the button"})
+    crashStatus = tab:CreateText({text = "Ready when your plane is spawned"})
     task.spawn(function()
         local remotes = game.ReplicatedStorage:WaitForChild("PlaneNGRemotes", 30)
         local payout = remotes and remotes:WaitForChild("CrashPay", 30)
         if payout and hub.alive then
             hub:Connect(payout.OnClientEvent, function(reward)
                 if type(reward) ~= "table" then return end
+                crashRewards += 1
                 local amount = tonumber(reward.total)
                 crashStatus:Set(amount and ("Crash reward received: $" .. math.floor(amount))
-                    or "Crash reward received from server")
+                    or "Crash reward received")
             end)
         end
     end)
-    toggle("Auto claim rewards", "autoClaim")
-    local rewardStatus = tab:CreateText({text = "Rewards: waiting for profile"})
-    tab:CreateText({text = "Claims daily rewards, completed missions and the crash index. Christmas milestones are awarded automatically."})
+    task.spawn(function()
+        local pilot, state
+        local flight, previous, baselineCrashes, baselineRewards
+        local deadline, nextAction = 0, 0
+        local function setPhase(phase, text)
+            autoCycle.phase = phase
+            autoStatus:Set("Auto crash: " .. text)
+        end
+        while hub.alive do
+            if not cfg.autoCrash then
+                autoCycle.phase = "off"
+                autoStatus:Set("Auto crash: off")
+            else
+                local ok = pcall(function()
+                    if not pilot then
+                        local root = game.ReplicatedStorage:FindFirstChild("PlaneNG")
+                        if not root or not root:FindFirstChild("Client") then return end
+                        pilot = require(root.Client.Pilot)
+                        state = require(root.Client.State)
+                    end
+                    if not hub.alive or not cfg.autoCrash then return end
+                    local now = os.clock()
+                    local phase = autoCycle.phase
+                    if phase == "off" or (phase == "cooldown" and now >= nextAction) then
+                        if not state.Profile then return end
+                        previous = pilot.Current()
+                        setPhase("spawning", "respawning plane")
+                        local root = game.ReplicatedStorage.PlaneNG
+                        local manifest = root.Aircraft:FindFirstChild(state.Profile.Equipped)
+                        assert(manifest, "Plane is unavailable")
+                        require(manifest)
+                        if not hub.alive or not cfg.autoCrash then return end
+                        deadline = os.clock() + 30
+                        local getIdentity = getthreadidentity or getidentity
+                        local setIdentity = setthreadidentity or setidentity
+                        local identity = getIdentity and getIdentity()
+                        if setIdentity then setIdentity(2) end
+                        local deployed, deployError = pcall(pilot.Deploy, state.Profile.Equipped)
+                        if setIdentity and identity then setIdentity(identity) end
+                        if not deployed then error(deployError) end
+                    elseif phase == "spawning" then
+                        local current = pilot.Current()
+                        if current and current ~= previous and not current.ended then
+                            flight = current
+                            nextAction = now + 2
+                            setPhase("ready", "getting ready")
+                        elseif now >= deadline then
+                            setPhase("paused", "couldn't respawn — switch off and on to retry")
+                        end
+                    elseif phase == "ready" and now >= nextAction then
+                        if pilot.Current() ~= flight or flight.ended then
+                            setPhase("paused", "plane changed — switch off and on to retry")
+                            return
+                        end
+                        baselineCrashes = state.Profile.Stats and state.Profile.Stats.crashes or 0
+                        baselineRewards = crashRewards
+                        local started = crashIntoWater()
+                        if started then
+                            deadline = now + 180
+                            setPhase("diving", "diving")
+                        elseif started == false then
+                            setPhase("paused", "couldn't dive — switch off and on to retry")
+                        end
+                    elseif phase == "diving" then
+                        local crashes = state.Profile and state.Profile.Stats and state.Profile.Stats.crashes or 0
+                        local paid = crashRewards > baselineRewards or crashes > baselineCrashes
+                        if flight.ended and paid then
+                            autoCycle.completed += 1
+                            nextAction = now + 3
+                            setPhase("cooldown", autoCycle.completed .. " crashes done — restarting")
+                        elseif now >= deadline then
+                            setPhase("paused", "still waiting for the crash reward — switch off and on to retry")
+                        elseif flight.ended then
+                            autoStatus:Set("Auto crash: waiting for reward")
+                        end
+                    end
+                end)
+                if not ok and hub.alive then setPhase("paused", "couldn't continue — switch off and on to retry") end
+            end
+            task.wait(1)
+        end
+    end)
+    tab:CreateSection({name = "Balloon & present ESP"})
     toggle("Balloon and present ESP", "collectibles")
-    tab:CreateDropdown({name = "Collectible ESP mode", options = {"Highlights", "Names", "Both"},
+    tab:CreateDropdown({name = "Show as", options = {"Highlights", "Names", "Both"},
         value = cfg.mode, callback = function(value)
             if type(value) == "table" then value = value[1] end
             if table.find({"Highlights", "Names", "Both"}, value) then
@@ -218,7 +313,7 @@ return function(hub)
                     end
                     if hub.alive then
                         local gifts = state.Profile and state.Profile.Gifts
-                        local xmas = type(gifts) == "table" and (" | Xmas: " .. tostring(gifts.step or 0) .. " milestones (automatic)") or ""
+                        local xmas = type(gifts) == "table" and (" | Xmas: " .. tostring(gifts.step or 0) .. " rewards earned") or ""
                         rewardStatus:Set("Rewards: " .. claimed .. " claims — " .. lastResult .. xmas)
                     end
                 end)
@@ -250,12 +345,12 @@ return function(hub)
                         shopRemote = remotes:FindFirstChild("Shop")
                     end
                     local profile = shopState.Profile
-                    message = "Auto buy: waiting for profile"
+                    message = "Auto buy: loading"
                     if not profile or type(profile.Planes) ~= "table" or not shopRemote then return end
                     if pending then
                         if profile.Planes[pending] ~= nil then pending = nil
                         elseif os.clock() < pendingUntil then
-                            message = "Auto buy: waiting for purchase confirmation"
+                            message = "Auto buy: finishing purchase"
                             return
                         else pending = nil end
                     end
@@ -334,7 +429,7 @@ return function(hub)
             or "Collectibles: waiting for the game"
         if message ~= lastStatus then lastStatus = message; status:Set(message) end
     end
-    hub.planeng = {config = cfg, nextPlane = nextPlane, readyRewards = readyRewards, crashIntoWater = crashIntoWater, findOcean = findOcean, oceanDivePose = oceanDivePose}
+    hub.planeng = {config = cfg, nextPlane = nextPlane, readyRewards = readyRewards, crashIntoWater = crashIntoWater, findOcean = findOcean, oceanDivePose = oceanDivePose, autoCycle = autoCycle}
     save()
     hub:Update()
     tab:Select()
