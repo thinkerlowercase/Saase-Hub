@@ -8,5 +8,5 @@ saase.....
 - Murder Mystery 2
 
 ```lua
-loadstring(game:HttpGet("https://raw.githubusercontent.com/thinkerlowercase/Saase-Hub/main/loader.luau"))()
+loadstring(game:HttpGet("https://raw.githubusercontent.com/thinkerlowercase/Saase-Hub/main/loader.luau?v=" .. tostring(os.time())))()
 ```
