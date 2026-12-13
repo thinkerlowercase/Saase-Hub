@@ -194,7 +194,7 @@ return function(ui)
         return attached ~= nil
     end
     attach()
-    status:Set(attached and "Ready: players and drones; equipped firearms during gameplay only" or
+    status:Set(attached and "Silent aim: ready for players and drones" or
         ("Silent aim unavailable: " .. (hookError or "waiting for GunClient")))
     local lastStatus
     local retry = 0
@@ -210,11 +210,11 @@ return function(ui)
         stroke.Color = color()
         retry += dt
         if not attached and retry >= 3 then retry = 0; attach() end
-        local message = not attached and ("Silent aim unavailable: " .. (hookError or "waiting for GunClient"))
-            or not cfg.enabled and "Silent aim: off"
+        local message = not cfg.enabled and "Silent aim: off"
+            or not attached and "Silent aim: waiting for the gun to load"
             or equipped and ("Silent aim: ready — " .. equipped.Name)
-            or "Silent aim: equip a firearm"
-        lastStatus = message
+            or "Silent aim: equip a firearm during gameplay"
+        if message ~= lastStatus then lastStatus = message; status:Set(message) end
     end)
     local destroyBase = ui.Destroy
     function ui:Destroy()
@@ -229,5 +229,3 @@ return function(ui)
 
     ui:Update()
 end
-
-
