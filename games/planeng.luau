@@ -33,6 +33,18 @@ return function(hub)
     local buyStatus = tab:CreateText({text = "Auto buy: off"})
     local crashStatus
     local crashBusy = false
+    local function oceanDivePose(craft, target, seaLevel)
+        local rotation = CFrame.lookAt(Vector3.zero, Vector3.new(0, -1, 0), Vector3.zAxis)
+        local lowest = 0
+        for _, section in pairs(craft.sections) do
+            for i = 1, #section.rest, 4 do
+                local point = rotation:PointToWorldSpace(Vector3.new(section.rest[i], section.rest[i + 1], section.rest[i + 2]))
+                lowest = math.min(lowest, point.Y - section.rest[i + 3])
+            end
+        end
+        -- Keep the lowest part of every plane twelve studs above the surface.
+        return CFrame.new(target.X, seaLevel + 12 - lowest, target.Z) * rotation
+    end
     local function findOcean(ground, origin, half)
         local function openOcean(x, z)
             -- Require a broad patch at sea level, inside the actual terrain map.
@@ -47,13 +59,13 @@ return function(hub)
             return true
         end
         if openOcean(origin.X, origin.Z) then
-            return Vector3.new(origin.X, ground.SeaLevel + 180, origin.Z)
+            return Vector3.new(origin.X, ground.SeaLevel + 12, origin.Z)
         end
         for ring = 1, 48 do
             for step = 0, 63 do
                 local angle = step * math.pi * 2 / 64
                 local x, z = origin.X + math.cos(angle) * ring * 750, origin.Z + math.sin(angle) * ring * 750
-                if openOcean(x, z) then return Vector3.new(x, ground.SeaLevel + 180, z) end
+                if openOcean(x, z) then return Vector3.new(x, ground.SeaLevel + 12, z) end
             end
         end
     end
@@ -76,17 +88,25 @@ return function(hub)
             local target = findOcean(ground, origin, data.HALF)
             assert(target, "No open ocean found")
             assert(hub.alive and pilot.Current() == flight and not flight.ended, "Flight has ended")
-            local offset = target - origin
-            -- Translate the simulator's centers of mass and previous poses together.
-            -- Moving only the rendered model is overwritten on the next frame.
+            local pose = oceanDivePose(craft, target, ground.SeaLevel)
+            local transform = pose * body.cf:Inverse()
+            local debris = require(root.Sim.Debris)
             for _, piece in pairs(craft.bodies) do
-                piece.px += offset.X
-                piece.py += offset.Y
-                piece.pz += offset.Z
-                piece.ox += offset.X
-                piece.oy += offset.Y
-                piece.oz += offset.Z
-                piece.cf += offset
+                local cf = transform * piece.cf
+                local center = cf:PointToWorldSpace(Vector3.new(piece.cx, piece.cy, piece.cz))
+                local _, _, _, r00, r01, r02, r10, r11, r12, r20, r21, r22 = cf:GetComponents()
+                local qw, qx, qy, qz = debris.MatToQuat(r00, r01, r02, r10, r11, r12, r20, r21, r22)
+                piece.px, piece.py, piece.pz = center.X, center.Y, center.Z
+                piece.ox, piece.oy, piece.oz = center.X, center.Y, center.Z
+                piece.qw, piece.qx, piece.qy, piece.qz = qw, qx, qy, qz
+                piece.oqw, piece.oqx, piece.oqy, piece.oqz = qw, qx, qy, qz
+                piece.r00, piece.r01, piece.r02 = r00, r01, r02
+                piece.r10, piece.r11, piece.r12 = r10, r11, r12
+                piece.r20, piece.r21, piece.r22 = r20, r21, r22
+                piece.cf = cf
+                piece.wx, piece.wy, piece.wz = 0, 0, 0
+                piece.lx, piece.ly, piece.lz = 0, 0, 0
+                piece.omega = Vector3.zero
                 piece.vx, piece.vy, piece.vz = 0, -500, 0
                 piece.vel = Vector3.new(0, -500, 0)
                 piece.asleep, piece.still = false, 0
@@ -307,7 +327,7 @@ return function(hub)
             or "Collectibles: waiting for the game"
         if message ~= lastStatus then lastStatus = message; status:Set(message) end
     end
-    hub.planeng = {config = cfg, nextPlane = nextPlane, readyRewards = readyRewards, crashIntoWater = crashIntoWater, findOcean = findOcean}
+    hub.planeng = {config = cfg, nextPlane = nextPlane, readyRewards = readyRewards, crashIntoWater = crashIntoWater, findOcean = findOcean, oceanDivePose = oceanDivePose}
     save()
     hub:Update()
     tab:Select()
