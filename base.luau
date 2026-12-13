@@ -17,7 +17,8 @@ function Base.new(gameName)
     local self = setmetatable({alive = true, connections = {}, marks = {},
         options = {players = true, names = true, inventory = true, drones = true,
             nameMode = "Display name", font = "Gotham", distance = 10000, antiAfk = false,
-            backgroundFile = "logo.png", backgroundOpacity = 10, backgroundEnabled = true},
+            backgroundFile = "logo.png", backgroundOpacity = 10, backgroundEnabled = true,
+            droneFolderOpen = false},
         started = os.clock()}, {__index = Base})
     env.SaaseHub = self
     self.configPath = "Saase hub/" .. tostring(game.GameId) .. ".json"
@@ -98,7 +99,8 @@ function Base.new(gameName)
     self.gui.Name = "SaaseHubESP"
     self.gui.ResetOnSpawn = false
     self.gui.Parent = (gethui and gethui()) or game:GetService("CoreGui")
-    self.scripts = self.window:CreateTab({name = "Scripts", icon = "code"})
+    self.functions = self.window:CreateTab({name = "Functions", icon = "code"})
+    self.scripts = self.functions
     local tab = self.window:CreateTab({name = "Player ESP", icon = "users"})
     local function toggle(name, key)
         tab:CreateToggle({name = name, value = self.options[key], callback = function(v)
@@ -197,6 +199,29 @@ function Base.new(gameName)
     end)
     self:Update()
     return self
+end
+
+-- Clickable Rayfield folder header with collapsible child controls.
+function Base:CreateFolder(tab, name, stateKey)
+    local hub = self
+    local folder = {children = {}, open = self.options[stateKey] == true}
+    local header
+    function folder:Refresh()
+        header.title.Text = (self.open and "▼  " or "▶  ") .. name
+        for _, control in self.children do control.main.Visible = self.open end
+    end
+    header = tab:CreateButton({name = name, callback = function()
+        folder.open = not folder.open
+        hub.options[stateKey] = folder.open
+        folder:Refresh()
+    end})
+    function folder:Add(control)
+        table.insert(self.children, control)
+        self:Refresh()
+        return control
+    end
+    folder:Refresh()
+    return folder
 end
 
 function Base:SaveConfig()
