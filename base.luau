@@ -120,12 +120,17 @@ function Base.new(gameName)
         self.functionSidebar.Visible = self.options.functionsExpanded
         self.functions.topbarItemTitle.Text = (self.options.functionsExpanded and "▼  " or "▶  ") .. "Functions"
     end
+    -- This sidebar row is a folder header, not a content page.
+    self.functions.Select = function() end
     self:Connect(self.functions.topbarItemInteract.MouseButton1Click, function()
+        local childWasOpen = table.find(self.functionChildren, self.window.selectedTab) ~= nil
         self.options.functionsExpanded = not self.options.functionsExpanded
         refreshFunctions()
         if self.options.functionsExpanded and self.functionChildren[1] then
             self.functionChildren[1]:Select()
-        elseif self.playerTab then self.playerTab:Select() end
+        elseif childWasOpen then
+            self.window:Hide()
+        end
     end)
     refreshFunctions()
     local tab = self.window:CreateTab({name = "Player ESP", icon = "users", customOrder = 30})
@@ -407,4 +412,5 @@ function Base:Destroy()
 end
 
 return Base
+
 
