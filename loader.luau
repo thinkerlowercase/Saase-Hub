@@ -14,7 +14,7 @@ if entry then
     end)
     if not ok then hub:Notify("Game module failed: " .. tostring(err)) end
 else
-    local invite = "https://discord.gg/8QAf7PZmSt"
+    local invite = "https://discord.gg/rhDJ5UCwYn"
     local function copyInvite()
         local copy = setclipboard or toclipboard
         local ok = copy and pcall(copy, invite)
