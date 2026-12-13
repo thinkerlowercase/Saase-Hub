@@ -47,7 +47,7 @@ function Base.new(gameName)
     local Rayfield = loadstring(game:HttpGet("https://sirius.menu/gen2"))()
     self.window = Rayfield:CreateWindow({name = "Saase hub", subtitle = gameName,
         icon = logo or "", showIcon = logo or "", showName = "Saase hub", sidebarLayout = true, theme = "default"})
-    if self.window.topbarIcon then self.window.topbarIcon.Size = UDim2.fromOffset(40, 40) end
+    if self.window.topbarIcon then self.window.topbarIcon.Size = UDim2.fromOffset(56, 56) end
     -- Some executors return a custom-asset URI that never loads as an image.
     -- Render the shared RGBA texture directly in that case.
     task.delay(2, function()
@@ -64,7 +64,7 @@ function Base.new(gameName)
             if not icon then
                 icon = Instance.new("ImageLabel")
                 icon.BackgroundTransparency = 1
-                icon.Size = UDim2.fromOffset(40, 40)
+                icon.Size = UDim2.fromOffset(56, 56)
                 icon.Parent = self.window.topContainer
                 self.window.topbarIcon = icon
             end
