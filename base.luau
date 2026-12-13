@@ -149,6 +149,13 @@ function Base.new(gameName)
         value = self.options.distance, suffix = " studs", callback = function(v) self.options.distance = v end})
     self.settings = self.window:CreateTab({name = "Settings", icon = "settings", customOrder = 40})
     local settings = self.settings
+    settings:CreateSection({name = "Community"})
+    settings:CreateButton({name = "Copy Discord invite", callback = function()
+        local invite = "https://discord.gg/rhDJ5UCwYn"
+        local copy = setclipboard or toclipboard
+        local ok = copy and pcall(copy, invite)
+        self:Notify(ok and "Discord invite copied" or ("Discord: " .. invite))
+    end})
     settings:CreateSection({name = "Performance"})
     self.originalFpsCap = 60
     if type(getfpscap) == "function" then
@@ -412,5 +419,4 @@ function Base:Destroy()
 end
 
 return Base
-
 
