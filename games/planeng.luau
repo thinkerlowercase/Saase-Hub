@@ -199,7 +199,7 @@ return function(hub)
                         local current = pilot.Current()
                         if current and current ~= previous and not current.ended then
                             flight = current
-                            nextAction = now + 2
+                            nextAction = now
                             setPhase("ready", "getting ready")
                         elseif now >= deadline then
                             setPhase("paused", "couldn't respawn — switch off and on to retry")
@@ -223,7 +223,7 @@ return function(hub)
                         local paid = crashRewards > baselineRewards or crashes > baselineCrashes
                         if flight.ended and paid then
                             autoCycle.completed += 1
-                            nextAction = now + 3
+                            nextAction = now
                             setPhase("cooldown", autoCycle.completed .. " crashes done — restarting")
                         elseif now >= deadline then
                             setPhase("paused", "still waiting for the crash reward — switch off and on to retry")
@@ -234,7 +234,7 @@ return function(hub)
                 end)
                 if not ok and hub.alive then setPhase("paused", "couldn't continue — switch off and on to retry") end
             end
-            task.wait(1)
+            task.wait(cfg.autoCrash and 0.1 or 0.5)
         end
     end)
     tab:CreateSection({name = "Balloon & present ESP"})
