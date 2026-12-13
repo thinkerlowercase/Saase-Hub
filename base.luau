@@ -125,10 +125,6 @@ function Base.new(gameName)
     self:Connect(self.functions.topbarItemInteract.MouseButton1Click, function()
         self.options.functionsExpanded = not self.options.functionsExpanded
         refreshFunctions()
-        if self.options.functionsExpanded and self.functionChildren[1]
-            and not table.find(self.functionChildren, self.window.selectedTab) then
-            self.functionChildren[1]:Select()
-        end
     end)
     refreshFunctions()
     local tab = self.window:CreateTab({name = "Player ESP", icon = "users", customOrder = 30})
