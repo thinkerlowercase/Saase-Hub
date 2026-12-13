@@ -3,7 +3,8 @@
 return function(hub)
     local Players = game:GetService("Players")
     local cfg = {murderer = true, sheriff = true, innocent = true, gun = true, coins = false,
-        gunNames = true, coinNames = true, antiFling = false, defaultsVersion = 2}
+        gunNames = true, coinNames = true, murdererNames = true, sheriffNames = true,
+        innocentNames = true, antiFling = false, defaultsVersion = 2}
     local path = "Saase hub/66654135.highlights.json"
     pcall(function()
         local saved = game:GetService("HttpService"):JSONDecode(readfile(path))
@@ -24,7 +25,8 @@ return function(hub)
             cfg[key] = value; save(); hub:Update()
         end})
     end
-    for _, item in {{"Gun name ESP", "gunNames"}, {"Coin name ESP", "coinNames"}} do
+    for _, item in {{"Murderer name ESP", "murdererNames"}, {"Sheriff name ESP", "sheriffNames"},
+        {"Innocent name ESP", "innocentNames"}, {"Gun name ESP", "gunNames"}, {"Coin name ESP", "coinNames"}} do
         local key = item[2]
         esp:CreateToggle({name = item[1], value = cfg[key], callback = function(value)
             cfg[key] = value; save(); hub:Update()
@@ -87,7 +89,7 @@ return function(hub)
         destroy(self)
     end
     tab:Select()
-    -- Colors carry roles; shared name/inventory controls stay independent.
+    -- Reuse base player marks, font, distance and inventory; role names use usernames.
     local colors = {Murderer = Color3.fromRGB(255, 55, 55), Sheriff = Color3.fromRGB(45, 125, 255),
         Hero = Color3.fromRGB(45, 125, 255), Innocent = Color3.fromRGB(65, 235, 100)}
     local keys = {Murderer = "murderer", Sheriff = "sheriff", Hero = "sheriff", Innocent = "innocent"}
@@ -137,11 +139,13 @@ return function(hub)
                 local role = data and not data.Dead and not data.Killed and humanoid and humanoid.Health > 0 and data.Role
                 local key = role and keys[role]
                 local enabled = key and cfg[key] == true or false
+                local roleName = key and cfg[key .. "Names"] == true or false
                 local lines = {}
-                if self.options.names then table.insert(lines, self:Name(player)) end
+                if roleName then table.insert(lines, player.Name)
+                elseif self.options.names then table.insert(lines, self:Name(player)) end
                 if self.options.inventory then table.insert(lines, self:Inventory(player)) end
                 self:Mark(character, part, table.concat(lines, "\n"), colors[role] or Color3.fromRGB(180, 180, 180),
-                    enabled, self.options.names or self.options.inventory, seen)
+                    enabled, roleName or self.options.names or self.options.inventory, seen)
                 if enabled then
                     self.marks[character].highlight.FillTransparency = 0.4
                     counts[role == "Hero" and "Sheriff" or role] += 1
