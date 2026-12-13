@@ -17,7 +17,7 @@ function Base.new(gameName)
     local self = setmetatable({alive = true, connections = {}, marks = {},
         options = {players = true, names = true, inventory = true, drones = true,
             nameMode = "Display name", font = "Gotham", distance = 10000, antiAfk = false,
-            backgroundFile = "rune.png", backgroundOpacity = 25, backgroundEnabled = false},
+            backgroundFile = "logo.png", backgroundOpacity = 25, backgroundEnabled = true},
         started = os.clock()}, {__index = Base})
     env.SaaseHub = self
     self.configPath = "Saase hub/" .. tostring(game.GameId) .. ".json"
@@ -32,6 +32,10 @@ function Base.new(gameName)
         end
     end)
     if not loaded then warn("Saase hub config: " .. tostring(configError)) end
+    if self.options.backgroundFile == "rune.png" and not self.options.backgroundEnabled then
+        self.options.backgroundFile = "logo.png"
+        self.options.backgroundEnabled = true
+    end
     if not table.find({"Display name", "Username", "Both"}, self.options.nameMode) then self.options.nameMode = "Display name" end
     if not table.find({"Gotham", "Arial", "Code", "SourceSans", "RobotoMono", "Fantasy"}, self.options.font) then self.options.font = "Gotham" end
     self.options.distance = math.clamp(self.options.distance, 100, 20000)
@@ -43,17 +47,22 @@ function Base.new(gameName)
             writefile("Saase-hub-logo.png", game:HttpGet(ROOT .. "assets/logo.png"))
         end
         logo = asset("Saase-hub-logo.png")
+        if not isfile("logo.png") then writefile("logo.png", readfile("Saase-hub-logo.png")) end
     end)
     local Rayfield = loadstring(game:HttpGet("https://sirius.menu/gen2"))()
     self.window = Rayfield:CreateWindow({name = "Saase hub", subtitle = gameName,
         icon = logo or "", showIcon = logo or "", showName = "Saase hub", sidebarLayout = true, theme = "default"})
     if self.window.topbarIcon then self.window.topbarIcon.Size = UDim2.fromOffset(56, 56) end
+    if self.window.collapsedIcon then
+        self.window.collapsedIcon.Size = UDim2.fromOffset(32, 32)
+        self.window.collapsedIcon.ScaleType = Enum.ScaleType.Fit
+    end
     -- Some executors return a custom-asset URI that never loads as an image.
     -- Render the shared RGBA texture directly in that case.
     task.delay(2, function()
         if not self.alive or self.window.unloaded then return end
         local icon = self.window.topbarIcon
-        if icon and icon.IsLoaded then return end
+        -- Share one decoded texture across the title, minimized button and background.
         local ok, err = pcall(function()
             local pixels = game:HttpGet(ROOT .. "assets/logo.rgba")
             assert(#pixels == 96 * 140 * 4, "Invalid logo texture")
@@ -73,6 +82,15 @@ function Base.new(gameName)
             icon.ScaleType = Enum.ScaleType.Fit
             icon.ImageTransparency = 0
             icon.Visible = true
+            local minimized = self.window.collapsedIcon
+            if minimized then
+                minimized.ImageContent = Content.fromObject(image)
+                minimized.ImageColor3 = Color3.new(1, 1, 1)
+                minimized.ScaleType = Enum.ScaleType.Fit
+            end
+            if self.background and self.options.backgroundFile == "logo.png" then
+                self.background.ImageContent = Content.fromObject(image)
+            end
         end)
         if not ok then warn("Saase hub logo: " .. tostring(err)) end
     end)
@@ -129,18 +147,22 @@ function Base.new(gameName)
                 background.ZIndex = 1
                 background.Active = false
                 background.Parent = self.window.main
+                self.background = background
                 local corner = Instance.new("UICorner")
                 corner.CornerRadius = UDim.new(0, 12)
                 corner.Parent = background
             end
             background.Image = image
+            if filename == "logo.png" and self.logoImage then
+                background.ImageContent = Content.fromObject(self.logoImage)
+            end
             background.ImageTransparency = 1 - opacity
             background.Visible = true
             self.options.backgroundEnabled = true
         end)
         if not ok then self:Notify(tostring(err)) end
     end
-    settings:CreateInput({name = "Workspace image", value = filename, placeholder = "rune.png",
+    settings:CreateInput({name = "Workspace image", value = filename, placeholder = "logo.png",
         callback = function(v) filename = v; self.options.backgroundFile = v end})
     settings:CreateButton({name = "Apply background", callback = setBackground})
     settings:CreateSlider({name = "Background opacity", range = {0, 100}, increment = 5, value = self.options.backgroundOpacity,
@@ -304,4 +326,5 @@ function Base:Destroy()
 end
 
 return Base
+
 
