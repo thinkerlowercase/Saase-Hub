@@ -2,19 +2,32 @@
 local root = "https://raw.githubusercontent.com/thinkerlowercase/Saase-Hub/main/"
 local ui = loadstring(game:HttpGet(root .. "base.luau"))()
 local games = {
-    [10778530294] = {name = "FPV Simulator [BETA] [REALISTIC]", module = "games/10778530294.luau"},
+    [10778530294] = {module = "games/10778530294.luau"},
 }
 local entry = games[game.GameId]
-local name = entry and entry.name or "Universal"
-if not entry then
-    pcall(function() name = game:GetService("MarketplaceService"):GetProductInfo(game.PlaceId).Name end)
-end
+local name = "Game " .. tostring(game.GameId)
+pcall(function() name = game:GetService("MarketplaceService"):GetProductInfo(game.PlaceId).Name end)
 local hub = ui.new(name)
 if entry then
     local ok, err = pcall(function()
         loadstring(game:HttpGet(root .. entry.module))()(hub)
     end)
     if not ok then hub:Notify("Game module failed: " .. tostring(err)) end
+else
+    local invite = "https://discord.gg/8QAf7PZmSt"
+    local function copyInvite()
+        local copy = setclipboard or toclipboard
+        local ok = copy and pcall(copy, invite)
+        hub:Notify(ok and "Discord invite copied" or ("Discord: " .. invite))
+    end
+    hub.functions:CreateText({text = "Not supported for now"})
+    hub.functions:CreateButton({name = "Copy Discord invite", callback = copyInvite})
+    hub.functions:Select()
+    task.delay(1, function()
+        if hub.alive then hub.window:Popup({title = "Not supported for now",
+            content = name .. " has no game-specific functions yet.",
+            options = {{text = "Copy Discord invite", callback = copyInvite}, {text = "Close"}}}) end
+    end)
 end
 print("Saase hub ready", game.GameId, game.PlaceId)
 return hub
