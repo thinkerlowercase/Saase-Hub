@@ -16,9 +16,27 @@ function Base.new(gameName)
     if env.SaaseHub then env.SaaseHub:Destroy() end
     local self = setmetatable({alive = true, connections = {}, marks = {},
         options = {players = true, names = true, inventory = true, drones = true,
-            nameMode = "Display name", font = "Gotham", distance = 10000, antiAfk = false},
+            nameMode = "Display name", font = "Gotham", distance = 10000, antiAfk = false,
+            backgroundFile = "rune.png", backgroundOpacity = 25, backgroundEnabled = false},
         started = os.clock()}, {__index = Base})
     env.SaaseHub = self
+    self.configPath = "Saase hub/" .. tostring(game.GameId) .. ".json"
+    local loaded, configError = pcall(function()
+        assert(makefolder and isfolder and writefile and readfile and isfile, "Filesystem unavailable")
+        if not isfolder("Saase hub") then makefolder("Saase hub") end
+        if isfile(self.configPath) then
+            local saved = game:GetService("HttpService"):JSONDecode(readfile(self.configPath))
+            for key, default in self.options do
+                if typeof(saved[key]) == typeof(default) then self.options[key] = saved[key] end
+            end
+        end
+    end)
+    if not loaded then warn("Saase hub config: " .. tostring(configError)) end
+    if not table.find({"Display name", "Username", "Both"}, self.options.nameMode) then self.options.nameMode = "Display name" end
+    if not table.find({"Gotham", "Arial", "Code", "SourceSans", "RobotoMono", "Fantasy"}, self.options.font) then self.options.font = "Gotham" end
+    self.options.distance = math.clamp(self.options.distance, 100, 20000)
+    self.options.backgroundOpacity = math.clamp(self.options.backgroundOpacity, 0, 100)
+    self:SaveConfig()
     local logo
     pcall(function()
         if writefile and isfile and not isfile("Saase-hub-logo.png") then
@@ -29,6 +47,7 @@ function Base.new(gameName)
     local Rayfield = loadstring(game:HttpGet("https://sirius.menu/gen2"))()
     self.window = Rayfield:CreateWindow({name = "Saase hub", subtitle = gameName,
         icon = logo or "", showIcon = logo or "", showName = "Saase hub", sidebarLayout = true, theme = "default"})
+    if self.window.topbarIcon then self.window.topbarIcon.Size = UDim2.fromOffset(40, 40) end
     -- Some executors return a custom-asset URI that never loads as an image.
     -- Render the shared RGBA texture directly in that case.
     task.delay(2, function()
@@ -45,7 +64,7 @@ function Base.new(gameName)
             if not icon then
                 icon = Instance.new("ImageLabel")
                 icon.BackgroundTransparency = 1
-                icon.Size = UDim2.fromOffset(32, 32)
+                icon.Size = UDim2.fromOffset(40, 40)
                 icon.Parent = self.window.topContainer
                 self.window.topbarIcon = icon
             end
@@ -71,15 +90,15 @@ function Base.new(gameName)
     toggle("Name ESP", "names")
     toggle("Inventory beneath name", "inventory")
     tab:CreateDropdown({name = "Name style", options = {"Display name", "Username", "Both"},
-        value = "Display name", callback = function(v) self.options.nameMode = v end})
+        value = self.options.nameMode, callback = function(v) self.options.nameMode = v end})
     tab:CreateSlider({name = "Maximum distance", range = {100, 20000}, increment = 100,
-        value = 10000, suffix = " studs", callback = function(v) self.options.distance = v end})
+        value = self.options.distance, suffix = " studs", callback = function(v) self.options.distance = v end})
     self.settings = self.window:CreateTab({name = "Settings", icon = "settings"})
     local settings = self.settings
     settings:CreateDropdown({name = "ESP font", options = {"Gotham", "Arial", "Code", "SourceSans", "RobotoMono", "Fantasy"},
-        value = "Gotham", callback = function(v) self.options.font = v end})
+        value = self.options.font, callback = function(v) self.options.font = v end})
     settings:CreateSection({name = "Anti-AFK"})
-    settings:CreateToggle({name = "Prevent idle kick", value = false,
+    settings:CreateToggle({name = "Prevent idle kick", value = self.options.antiAfk,
         callback = function(v) self.options.antiAfk = v end})
     self:Connect(LocalPlayer.Idled, function()
         if not self.options.antiAfk then return end
@@ -94,8 +113,8 @@ function Base.new(gameName)
     local timer = settings:CreateText({text = "Session: 00:00:00"})
     local fpsText = settings:CreateText({text = "FPS: measuring..."})
     settings:CreateSection({name = "Background"})
-    local filename = "rune.png"
-    local opacity = 0.25
+    local filename = self.options.backgroundFile
+    local opacity = self.options.backgroundOpacity / 100
     local background
     local function setBackground()
         local ok, err = pcall(function()
@@ -117,20 +136,24 @@ function Base.new(gameName)
             background.Image = image
             background.ImageTransparency = 1 - opacity
             background.Visible = true
+            self.options.backgroundEnabled = true
         end)
         if not ok then self:Notify(tostring(err)) end
     end
     settings:CreateInput({name = "Workspace image", value = filename, placeholder = "rune.png",
-        callback = function(v) filename = v end})
+        callback = function(v) filename = v; self.options.backgroundFile = v end})
     settings:CreateButton({name = "Apply background", callback = setBackground})
-    settings:CreateSlider({name = "Background opacity", range = {0, 100}, increment = 5, value = 25,
+    settings:CreateSlider({name = "Background opacity", range = {0, 100}, increment = 5, value = self.options.backgroundOpacity,
         suffix = "%", callback = function(v)
             opacity = v / 100
+            self.options.backgroundOpacity = v
             if background then background.ImageTransparency = 1 - opacity end
         end})
     settings:CreateButton({name = "Remove background", callback = function()
+        self.options.backgroundEnabled = false
         if background then background.Visible = false end
     end})
+    if self.options.backgroundEnabled then setBackground() end
     settings:CreateButton({name = "Unload Saase hub", callback = function() self:Destroy() end})
     local frames, elapsed, update = 0, 0, 0
     self:Connect(RunService.RenderStepped, function(dt)
@@ -142,6 +165,7 @@ function Base.new(gameName)
             local s = math.floor(os.clock() - self.started)
             timer:Set(string.format("Session: %02d:%02d:%02d", math.floor(s/3600), math.floor(s/60)%60, s%60))
             frames, elapsed = 0, 0
+            self:SaveConfig()
         end
         if update >= 0.2 then
             update = 0
@@ -150,6 +174,21 @@ function Base.new(gameName)
     end)
     self:Update()
     return self
+end
+
+function Base:SaveConfig()
+    local ok, err = pcall(function()
+        local encoded = game:GetService("HttpService"):JSONEncode(self.options)
+        if encoded == self.savedConfig then return end
+        if not isfolder("Saase hub") then makefolder("Saase hub") end
+        writefile(self.configPath, encoded)
+        self.savedConfig = encoded
+    end)
+    if not ok and not self.configWarning then
+        self.configWarning = true
+        warn("Saase hub could not save settings: " .. tostring(err))
+    end
+    return ok
 end
 
 function Base:Connect(signal, fn)
@@ -255,6 +294,7 @@ end
 
 function Base:Destroy()
     if not self.alive then return end
+    self:SaveConfig()
     self.alive = false
     for _, c in self.connections do c:Disconnect() end
     if self.gui then self.gui:Destroy() end
@@ -264,5 +304,4 @@ function Base:Destroy()
 end
 
 return Base
-
 
