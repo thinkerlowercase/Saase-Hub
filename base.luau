@@ -18,7 +18,8 @@ function Base.new(gameName)
         options = {players = true, names = true, inventory = true, drones = true,
             nameMode = "Display name", font = "Gotham", distance = 10000, antiAfk = false,
             backgroundFile = "logo.png", backgroundOpacity = 10, backgroundEnabled = true,
-            droneFolderOpen = false, functionsExpanded = true, unlockFps = true},
+            droneFolderOpen = false, functionsExpanded = true, unlockFps = true,
+            walkSpeed = 16, vehicleFlySpeed = 60},
         started = os.clock()}, {__index = Base})
     env.SaaseHub = self
     self.configPath = "Saase hub/" .. tostring(game.GameId) .. ".json"
@@ -141,6 +142,7 @@ function Base.new(gameName)
         value = self.options.nameMode, callback = function(v) self.options.nameMode = v end})
     tab:CreateSlider({name = "Maximum distance", range = {100, 20000}, increment = 100,
         value = self.options.distance, suffix = " studs", callback = function(v) self.options.distance = v end})
+    self:SetupStuff()
     self.settings = self.window:CreateTab({name = "Settings", icon = "settings", customOrder = 40})
     local settings = self.settings
     settings:CreateSection({name = "Community"})
@@ -250,6 +252,202 @@ function Base.new(gameName)
     end)
     self:Update()
     return self
+end
+
+function Base:SetupStuff()
+    local hub = self
+    local Input = game:GetService("UserInputService")
+    local tab = self.window:CreateTab({name = "Stuff", icon = "wrench", customOrder = 35})
+    self.stuffTab = tab
+    self.options.walkSpeed = math.clamp(self.options.walkSpeed, 0, 200)
+    self.options.vehicleFlySpeed = math.clamp(self.options.vehicleFlySpeed, 5, 300)
+    local cfg = {fly = false, noclip = false, speed = false, invisible = false}
+    local collisions, speeds = {}, {}
+    local flight, underground
+    local function restoreCollisions()
+        for part, value in collisions do if part.Parent then part.CanCollide = value end end
+        table.clear(collisions)
+    end
+    local function restoreSpeeds()
+        for humanoid, value in speeds do if humanoid.Parent then humanoid.WalkSpeed = value end end
+        table.clear(speeds)
+    end
+    local function stopFlight()
+        if not flight then return end
+        flight.velocity:Destroy()
+        flight.gyro:Destroy()
+        if flight.part.Parent then
+            flight.part.AssemblyLinearVelocity = Vector3.zero
+            flight.part.AssemblyAngularVelocity = Vector3.zero
+        end
+        flight = nil
+    end
+    local function stopUnderground()
+        local state = underground
+        underground = nil
+        if not state then return end
+        if state.track then state.track:Stop(); state.track:Destroy() end
+        state.animation:Destroy()
+        if state.humanoid.Parent then state.humanoid.CameraOffset = state.offset end
+        local camera = workspace.CurrentCamera
+        if camera and camera.CameraSubject == state.root then
+            camera.CameraSubject = state.subject and state.subject.Parent and state.subject or state.humanoid
+        end
+        if state.root.Parent and state.humanoid.Health > 0 then
+            local look = camera and camera.CFrame.LookVector or state.root.CFrame.LookVector
+            local flat = Vector3.new(look.X, 0, look.Z)
+            if flat.Magnitude > 0.001 then state.root.CFrame = CFrame.lookAt(state.root.Position, state.root.Position + flat) end
+        end
+        for part, transparency in state.transparencies do
+            if part.Parent then part.Transparency = transparency end
+        end
+    end
+    local invisibleToggle
+    local function startUnderground()
+        local character = LocalPlayer.Character
+        local humanoid = character and character:FindFirstChildOfClass("Humanoid")
+        local root = character and character:FindFirstChild("HumanoidRootPart")
+        local camera = workspace.CurrentCamera
+        if not humanoid or not root or humanoid.Health <= 0 or not camera then return false, "Wait for your character to spawn" end
+        if not character:FindFirstChild("Torso") then return false, "Underground invisibility requires an R6 character" end
+        if humanoid.SeatPart then return false, "Leave your seat before enabling underground invisibility" end
+        local animation = Instance.new("Animation")
+        animation.AnimationId = "rbxassetid://215384594"
+        local ok, track = pcall(function() return humanoid:LoadAnimation(animation) end)
+        if not ok then animation:Destroy(); return false, tostring(track) end
+        track.Priority = Enum.AnimationPriority.Action4
+        underground = {character = character, humanoid = humanoid, root = root, animation = animation,
+            track = track, offset = humanoid.CameraOffset, subject = camera.CameraSubject, transparencies = {}, busy = false}
+        camera.CameraSubject = root
+        return true
+    end
+    tab:CreateSection({name = "Movement"})
+    tab:CreateToggle({name = "Vehicle fly", value = false, callback = function(value)
+        cfg.fly = value
+        if not value then stopFlight() end
+    end})
+    tab:CreateSlider({name = "Vehicle fly speed", range = {5, 300}, increment = 5,
+        value = self.options.vehicleFlySpeed, suffix = " studs/s", callback = function(value) hub.options.vehicleFlySpeed = value end})
+    tab:CreateText({text = "Vehicle fly: sit in a vehicle. WASD moves; E / Space rises; Q / Ctrl descends."})
+    tab:CreateToggle({name = "Noclip", value = false, callback = function(value)
+        cfg.noclip = value
+        if not value then restoreCollisions() end
+    end})
+    tab:CreateToggle({name = "Walkspeed", value = false, callback = function(value)
+        cfg.speed = value
+        if not value then restoreSpeeds() end
+    end})
+    tab:CreateSlider({name = "Walkspeed value", range = {0, 200}, increment = 1,
+        value = self.options.walkSpeed, suffix = " studs/s", callback = function(value) hub.options.walkSpeed = value end})
+    tab:CreateSection({name = "Underground"})
+    invisibleToggle = tab:CreateToggle({name = "Invisible (underground)", value = false, callback = function(value)
+        if value then
+            local ok, message = startUnderground()
+            cfg.invisible = ok
+            if not ok then
+                if invisibleToggle then invisibleToggle:Set(false, true) end
+                hub:Notify(message)
+            end
+        else cfg.invisible = false; stopUnderground() end
+    end})
+    tab:CreateText({text = "R6 underground animation from the 1988 script. Credits to ercy."})
+    self:Connect(RunService.Stepped, function()
+        local character = LocalPlayer.Character
+        local humanoid = character and character:FindFirstChildOfClass("Humanoid")
+        for part, value in collisions do
+            if not part.Parent or not character or not part:IsDescendantOf(character) then
+                if part.Parent then part.CanCollide = value end
+                collisions[part] = nil
+            end
+        end
+        for oldHumanoid, value in speeds do
+            if oldHumanoid ~= humanoid then
+                if oldHumanoid.Parent then oldHumanoid.WalkSpeed = value end
+                speeds[oldHumanoid] = nil
+            end
+        end
+        if not humanoid or humanoid.Health <= 0 then stopFlight(); return end
+        if cfg.noclip then
+            for _, part in character:GetDescendants() do
+                if part:IsA("BasePart") then
+                    if collisions[part] == nil then collisions[part] = part.CanCollide end
+                    part.CanCollide = false
+                end
+            end
+        end
+        if cfg.speed then
+            if speeds[humanoid] == nil then speeds[humanoid] = humanoid.WalkSpeed end
+            humanoid.WalkSpeed = hub.options.walkSpeed
+        end
+        local seat = humanoid.SeatPart
+        local part = seat and seat.AssemblyRootPart
+        if flight and (not cfg.fly or underground or flight.part ~= part or not part or part.Anchored) then stopFlight() end
+        if cfg.fly and not underground and part and not part.Anchored and not flight then
+            local velocity = Instance.new("BodyVelocity")
+            velocity.Name = "SaaseVehicleFlyVelocity"
+            velocity.MaxForce = Vector3.new(1e9, 1e9, 1e9)
+            velocity.Velocity = Vector3.zero
+            velocity.Parent = part
+            local gyro = Instance.new("BodyGyro")
+            gyro.Name = "SaaseVehicleFlyGyro"
+            gyro.MaxTorque = Vector3.new(1e9, 1e9, 1e9)
+            gyro.P = 120000
+            gyro.CFrame = part.CFrame
+            gyro.Parent = part
+            flight = {part = part, velocity = velocity, gyro = gyro}
+        end
+        if flight and workspace.CurrentCamera then
+            local camera = workspace.CurrentCamera
+            local direction = Vector3.zero
+            if not Input:GetFocusedTextBox() and not hub.window._recordingKeybind then
+                if Input:IsKeyDown(Enum.KeyCode.W) then direction += camera.CFrame.LookVector end
+                if Input:IsKeyDown(Enum.KeyCode.S) then direction -= camera.CFrame.LookVector end
+                if Input:IsKeyDown(Enum.KeyCode.D) then direction += camera.CFrame.RightVector end
+                if Input:IsKeyDown(Enum.KeyCode.A) then direction -= camera.CFrame.RightVector end
+                if Input:IsKeyDown(Enum.KeyCode.E) or Input:IsKeyDown(Enum.KeyCode.Space) then direction += Vector3.yAxis end
+                if Input:IsKeyDown(Enum.KeyCode.Q) or Input:IsKeyDown(Enum.KeyCode.LeftControl) then direction -= Vector3.yAxis end
+            end
+            flight.velocity.Velocity = direction.Magnitude > 0 and direction.Unit * hub.options.vehicleFlySpeed or Vector3.zero
+            flight.gyro.CFrame = CFrame.lookAt(part.Position, part.Position + camera.CFrame.LookVector)
+        end
+    end)
+    -- Preserve the original Heartbeat / RenderStepped animation sequence.
+    self:Connect(RunService.Heartbeat, function()
+        local state = underground
+        if not state or state.busy then return end
+        if state.character ~= LocalPlayer.Character or not state.root.Parent or state.humanoid.Health <= 0 or state.humanoid.SeatPart then
+            cfg.invisible = false; stopUnderground(); invisibleToggle:Set(false, true); return
+        end
+        local camera = workspace.CurrentCamera
+        if not camera then return end
+        state.busy = true
+        local ok, err = pcall(function()
+            local _, yaw = camera.CFrame:ToOrientation()
+            state.root.CFrame = CFrame.new(state.root.Position) * CFrame.fromOrientation(0, yaw, 0) * CFrame.Angles(math.rad(90), 0, 0)
+            state.humanoid.CameraOffset = Vector3.new(0, 1.44, 0)
+            state.track:Play(); state.track:AdjustSpeed(0); state.track.TimePosition = 0.3
+            RunService.RenderStepped:Wait()
+            if underground ~= state or not hub.alive then return end
+            state.track:Stop()
+            local look = camera.CFrame.LookVector
+            local flat = Vector3.new(look.X, 0, look.Z)
+            if flat.Magnitude > 0.001 then state.root.CFrame = CFrame.lookAt(state.root.Position, state.root.Position + flat) end
+            for _, part in state.character:GetDescendants() do
+                if part:IsA("BasePart") and part.Transparency < 1 then
+                    if state.transparencies[part] == nil then state.transparencies[part] = part.Transparency end
+                    part.Transparency = 0.5
+                end
+            end
+        end)
+        state.busy = false
+        if not ok and underground == state then
+            cfg.invisible = false; stopUnderground(); invisibleToggle:Set(false, true); hub:Notify(tostring(err))
+        end
+    end)
+    self.cleanupStuff = function()
+        cfg.fly, cfg.noclip, cfg.speed, cfg.invisible = false, false, false, false
+        stopUnderground(); stopFlight(); restoreCollisions(); restoreSpeeds()
+    end
 end
 
 -- Clickable Rayfield folder header with collapsible child controls.
@@ -404,6 +602,7 @@ end
 
 function Base:Destroy()
     if not self.alive then return end
+    if self.cleanupStuff then self.cleanupStuff() end
     self:SaveConfig()
     if self.originalFpsCap and type(setfpscap) == "function" then pcall(setfpscap, self.originalFpsCap) end
     self.alive = false
