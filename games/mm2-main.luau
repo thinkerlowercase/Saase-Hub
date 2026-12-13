@@ -3,6 +3,7 @@ return function(hub, state)
     local Players = game:GetService("Players")
     local RunService = game:GetService("RunService")
     local UserInputService = game:GetService("UserInputService")
+    local CollectionService = game:GetService("CollectionService")
     local player = Players.LocalPlayer
     local cfg = {autoGrab = false, enabled = false, radius = 150, closest = false, color = {255,255,255}}
     local path = "Saase hub/66654135.main.json"
@@ -73,11 +74,13 @@ return function(hub, state)
     local function heldGun()
         if not state.active() or not aliveRoot() then return nil end
         local role = state.role(player)
-        if role ~= "Sheriff" and role ~= "Hero" then return nil end
+        -- The gun can be picked up before replicated role data changes to Hero.
+        if role == "Murderer" then return nil end
         local gun = player.Character:FindFirstChild("Gun")
         return gun and gun:IsA("Tool") and gun:FindFirstChild("Shoot") and gun or nil
     end
     local target
+    local targetReason = "No active murderer"
     local rayParams = RaycastParams.new()
     rayParams.FilterType = Enum.RaycastFilterType.Exclude
     local function chooseTarget(origin)
@@ -85,30 +88,43 @@ return function(hub, state)
         if not camera then return nil end
         local center = UserInputService:GetMouseLocation()
         local best, distance = nil, math.huge
-        rayParams.FilterDescendantsInstances = {player.Character,camera}
+        targetReason = "No active murderer"
         for _, other in Players:GetPlayers() do
             if other ~= player and other:GetAttribute("Alive") == true and state.role(other) == "Murderer" then
                 local char = other.Character
                 local humanoid = char and char:FindFirstChildOfClass("Humanoid")
                 local head = char and char:FindFirstChild("Head")
                 if head and humanoid and humanoid.Health > 0 and not char:FindFirstChildOfClass("ForceField") then
+                    targetReason = "Murderer outside circle"
                     local point, visible = camera:WorldToScreenPoint(head.Position)
                     local d = (Vector2.new(point.X,point.Y)-center).Magnitude
                     local score = not cfg.closest and target == head and -1 or d
                     if visible and d <= cfg.radius and score < distance then
-                        local hit = workspace:Raycast(origin,head.Position-origin,rayParams)
-                        if not hit or hit.Instance:IsDescendantOf(char) then best, distance = head,score end
+                        -- Match MM2 WeaponService's passthrough and transparent-part filtering.
+                        local ignore = {player.Character,camera}
+                        for _, object in CollectionService:GetTagged("WeaponPassthrough") do table.insert(ignore,object) end
+                        local clear = false
+                        for _ = 1,128 do
+                            rayParams.FilterDescendantsInstances = ignore
+                            local hit = workspace:Raycast(origin,head.Position-origin,rayParams)
+                            if not hit or hit.Instance:IsDescendantOf(char) then clear = true; break end
+                            if hit.Instance.Transparency ~= 1 then break end
+                            table.insert(ignore,hit.Instance)
+                        end
+                        if clear then best, distance = head,score
+                        else targetReason = "Murderer behind a wall" end
                     end
                 end
             end
         end
         target = best
+        if best then targetReason = "Target acquired" end
         return best
     end
     local getUps = getupvalues or (debug and debug.getupvalues)
     local setUp = setupvalue or (debug and debug.setupvalue)
     local attachments, attachedGun, hookError = {}, nil, nil
-    local metrics = {shots = 0, redirected = 0, errors = 0}
+    local metrics = {shots = 0, redirected = 0, errors = 0, reason = "Waiting for a shot"}
     local function detach()
         for _, record in attachments do
             pcall(function()
@@ -119,14 +135,21 @@ return function(hub, state)
         attachedGun = nil
     end
     local function redirect(gun, args)
-        if not hub.alive or not cfg.enabled or heldGun() ~= gun then return args end
+        if not hub.alive or not cfg.enabled or heldGun() ~= gun then
+            metrics.reason = "No active equipped gun"; return args
+        end
         local origin = typeof(args[1]) == "CFrame" and args[1].Position
             or typeof(args[1]) == "Vector3" and args[1] or nil
-        if not origin or (typeof(args[2]) ~= "CFrame" and typeof(args[2]) ~= "Vector3") then return args end
+        if not origin or (typeof(args[2]) ~= "CFrame" and typeof(args[2]) ~= "Vector3") then
+            metrics.reason = "Unexpected shot arguments: "..typeof(args[1])..", "..typeof(args[2]); return args
+        end
         local selected = chooseTarget(origin)
         if selected then
             args[2] = typeof(args[2]) == "CFrame" and CFrame.new(selected.Position) or selected.Position
             metrics.redirected += 1
+            metrics.reason = "Redirected to "..selected.Parent.Name
+        else
+            metrics.reason = targetReason
         end
         return args
     end
@@ -143,7 +166,7 @@ return function(hub, state)
             metrics.shots += 1
             local args = table.pack(...)
             local ok, result = pcall(redirect,gun,args)
-            if ok then args = result else metrics.errors += 1 end
+            if ok then args = result else metrics.errors += 1; metrics.reason = tostring(result) end
             return remote:FireServer(table.unpack(args,1,args.n))
         end
         local proxy = setmetatable({}, {__index = function(_,key)
@@ -235,7 +258,7 @@ return function(hub, state)
         circle.Size = UDim2.fromOffset(cfg.radius*2,cfg.radius*2)
         stroke.Color = color()
         local text = not cfg.enabled and "Silent aim: off" or not gun and "Silent aim: equip the sheriff gun"
-            or attachedGun and "Silent aim: ready" or ("Silent aim: "..(hookError or "attaching..."))
+            or attachedGun and ("Silent aim: "..metrics.reason) or ("Silent aim: "..(hookError or "attaching..."))
         if text ~= lastStatus then lastStatus = text; status:Set(text) end
         local grabText = not cfg.autoGrab and "Auto grab: off" or grabbing and "Auto grab: collecting gun"
             or gunOwned() and "Auto grab: gun collected" or "Auto grab: waiting for dropped gun"
