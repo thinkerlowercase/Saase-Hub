@@ -50,6 +50,9 @@ return function(ui)
     local aimGui = Instance.new("ScreenGui")
     aimGui.Name = "SaaseFPVAimCircle"
     aimGui.IgnoreGuiInset = true
+    aimGui.ScreenInsets = Enum.ScreenInsets.None
+    aimGui.SafeAreaCompatibility = Enum.SafeAreaCompatibility.None
+    aimGui.ClipToDeviceSafeArea = false
     aimGui.ResetOnSpawn = false
     aimGui.Parent = localPlayer:WaitForChild("PlayerGui")
     local circle = Instance.new("Frame")
@@ -94,8 +97,6 @@ return function(ui)
         if not camera or not equipped or not weapon then return nil end
         local center = camera.ViewportSize / 2
         local best, distance = nil, math.huge
-        local root = localPlayer.Character and localPlayer.Character:FindFirstChild("HumanoidRootPart")
-        local playerOrigin = root and root.Position or origin
         rayParams.FilterDescendantsInstances = {localPlayer.Character, camera}
         for _, other in Players:GetPlayers() do
             local character = other.Character
@@ -104,7 +105,9 @@ return function(ui)
             if other ~= localPlayer and humanoid and humanoid.Health > 0 and head and not character:FindFirstChildOfClass("ForceField") then
                 local point, onScreen = camera:WorldToViewportPoint(head.Position)
                 local d = (Vector2.new(point.X, point.Y) - center).Magnitude
-                local score = cfg.closest and (head.Position-playerOrigin).Magnitude or d
+                -- Closest means closest to the viewing direction; never world distance.
+                -- With closest mode off, keep the current valid target inside the circle.
+                local score = not cfg.closest and head == target and -1 or d
                 if onScreen and d <= cfg.radius and score < distance and (head.Position-origin).Magnitude <= (weapon.Range or 2000) then
                     local hit = workspace:Raycast(origin, head.Position-origin, rayParams)
                     if not hit or hit.Instance:IsDescendantOf(character) then best, distance = head, score end
@@ -119,7 +122,7 @@ return function(ui)
                     if part and part:IsA("BasePart") then
                         local point, onScreen = camera:WorldToViewportPoint(part.Position)
                         local d = (Vector2.new(point.X, point.Y)-center).Magnitude
-                        local score = cfg.closest and (part.Position-playerOrigin).Magnitude or d
+                        local score = not cfg.closest and part == target and -1 or d
                         if onScreen and d <= cfg.radius and score < distance and (part.Position-origin).Magnitude <= (weapon.Range or 2000) then
                             local hit = workspace:Raycast(origin, part.Position-origin, rayParams)
                             if not hit or hit.Instance:IsDescendantOf(drone) then best, distance = part, score end
@@ -128,18 +131,29 @@ return function(ui)
                 end
             end
         end
+        target = best
         return best
     end
     local getUps = getupvalues or (debug and debug.getupvalues)
     local setUp = setupvalue or (debug and debug.setupvalue)
     local attached, hookError
+    local metrics = {shots = 0, redirected = 0, errors = 0, reason = "Waiting for a shot"}
     local function redirectArgs(args)
         equipped, weapon = heldFirearm()
-        if not ui.alive or not cfg.enabled or not equipped or typeof(args[1]) ~= "Vector3" or typeof(args[2]) ~= "Vector3" then return args end
+        if not ui.alive or not cfg.enabled or not equipped or typeof(args[1]) ~= "Vector3" or typeof(args[2]) ~= "Vector3" then
+            metrics.reason = not cfg.enabled and "Disabled" or not equipped and "No active firearm" or "Invalid shot arguments"
+            return args
+        end
         local selected = chooseTarget(args[1])
         if selected then
             local delta = selected.Position - args[1]
-            if delta.Magnitude > 0.001 then args[2] = delta.Unit end
+            if delta.Magnitude > 0.001 then
+                args[2] = delta.Unit
+                metrics.redirected += 1
+                metrics.reason = "Redirected to " .. selected:GetFullName()
+            end
+        else
+            metrics.reason = "No visible target inside circle"
         end
         return args
     end
@@ -160,7 +174,13 @@ return function(ui)
                                 if value == fireRemote then
                                     local proxy = setmetatable({}, {__index = function(_, key) return fireRemote[key] end})
                                     function proxy:FireServer(...)
-                                        local args = redirectArgs(table.pack(...))
+                                        metrics.shots += 1
+                                        local args = table.pack(...)
+                                        local ok, result = pcall(redirectArgs, args)
+                                        if ok then args = result else
+                                            metrics.errors += 1
+                                            metrics.reason = tostring(result)
+                                        end
                                         return fireRemote:FireServer(table.unpack(args, 1, args.n))
                                     end
                                     setUp(fn, index, proxy)
@@ -204,7 +224,7 @@ return function(ui)
         destroyBase(self)
     end
     -- Diagnostic access for verifying routing without firing a shot.
-    ui.fpvAim = {config = cfg, circle = circle, redirectArgs = redirectArgs,
+    ui.fpvAim = {config = cfg, circle = circle, redirectArgs = redirectArgs, metrics = metrics,
         isAttached = function() return attached ~= nil end}
 
     ui:Update()
