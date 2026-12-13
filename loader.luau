@@ -2,6 +2,7 @@
 local root = "https://raw.githubusercontent.com/thinkerlowercase/Saase-Hub/main/"
 local ui = loadstring(game:HttpGet(root .. "base.luau"))()
 local games = {
+    [66654135] = {module = "games/66654135.luau"}, -- Murder Mystery 2
     [10778530294] = {module = "games/10778530294.luau"},
 }
 local entry = games[game.GameId]
