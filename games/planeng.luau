@@ -31,6 +31,79 @@ return function(hub)
     end
     toggle("Auto buy next plane", "autoBuy")
     local buyStatus = tab:CreateText({text = "Auto buy: off"})
+    local crashStatus
+    local crashBusy = false
+    local function crashIntoWater()
+        if crashBusy then return end
+        crashBusy = true
+        local ok, err = pcall(function()
+            local root = game.ReplicatedStorage:FindFirstChild("PlaneNG")
+            assert(root and root:FindFirstChild("Client"), "Game is still loading")
+            local pilot = require(root.Client.Pilot)
+            local flight = pilot.Current()
+            assert(flight and not flight.ended and flight.C and not flight.C.crashed,
+                "Launch an intact plane first")
+            local craft = flight.C
+            local body = craft.bodies[craft.mainBody]
+            assert(body and typeof(body.cf) == "CFrame", "Plane position unavailable")
+            local ground = require(root.World.Ground)
+            local origin = body.cf.Position
+            local target
+            if ground.IsWater(origin.X, origin.Z) then
+                target = Vector3.new(origin.X, ground.SeaLevel + 180, origin.Z)
+            else
+                -- Use the same procedural water query as the flight simulation.
+                for ring = 1, 24 do
+                    for step = 0, 31 do
+                        local angle = step * math.pi * 2 / 32
+                        local x, z = origin.X + math.cos(angle) * ring * 250, origin.Z + math.sin(angle) * ring * 250
+                        if ground.IsWater(x, z) then
+                            target = Vector3.new(x, ground.SeaLevel + 180, z)
+                            break
+                        end
+                    end
+                    if target then break end
+                end
+            end
+            assert(target, "No nearby water found")
+            assert(hub.alive and pilot.Current() == flight and not flight.ended, "Flight has ended")
+            local offset = target - origin
+            -- Translate the simulator's centers of mass and previous poses together.
+            -- Moving only the rendered model is overwritten on the next frame.
+            for _, piece in pairs(craft.bodies) do
+                piece.px += offset.X
+                piece.py += offset.Y
+                piece.pz += offset.Z
+                piece.ox += offset.X
+                piece.oy += offset.Y
+                piece.oz += offset.Z
+                piece.cf += offset
+                piece.vx, piece.vy, piece.vz = 0, -500, 0
+                piece.vel = Vector3.new(0, -500, 0)
+                piece.asleep, piece.still = false, 0
+            end
+            crashStatus:Set("Water dive started — waiting for the game's crash reward")
+        end)
+        if not ok and hub.alive then
+            crashStatus:Set("Crash: " .. tostring(err):gsub("^.-:%d+: ", ""))
+        end
+        task.delay(3, function() crashBusy = false end)
+        return ok, err
+    end
+    tab:CreateButton({name = "Crash plane into water", callback = crashIntoWater})
+    crashStatus = tab:CreateText({text = "Crash: launch a plane, then press the button"})
+    task.spawn(function()
+        local remotes = game.ReplicatedStorage:WaitForChild("PlaneNGRemotes", 30)
+        local payout = remotes and remotes:WaitForChild("CrashPay", 30)
+        if payout and hub.alive then
+            hub:Connect(payout.OnClientEvent, function(reward)
+                if type(reward) ~= "table" then return end
+                local amount = tonumber(reward.total)
+                crashStatus:Set(amount and ("Crash reward received: $" .. math.floor(amount))
+                    or "Crash reward received from server")
+            end)
+        end
+    end)
     toggle("Auto claim rewards", "autoClaim")
     local rewardStatus = tab:CreateText({text = "Rewards: waiting for profile"})
     tab:CreateText({text = "Claims daily rewards, completed missions and the crash index. Christmas milestones are awarded automatically."})
@@ -225,7 +298,7 @@ return function(hub)
             or "Collectibles: waiting for the game"
         if message ~= lastStatus then lastStatus = message; status:Set(message) end
     end
-    hub.planeng = {config = cfg, nextPlane = nextPlane, readyRewards = readyRewards}
+    hub.planeng = {config = cfg, nextPlane = nextPlane, readyRewards = readyRewards, crashIntoWater = crashIntoWater}
     save()
     hub:Update()
     tab:Select()
