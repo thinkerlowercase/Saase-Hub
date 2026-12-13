@@ -23,6 +23,10 @@ return function(hub, state)
         pcall(function() writefile(path, game:GetService("HttpService"):JSONEncode(cfg)) end)
     end
     local tab = hub:CreateFunctionTab("Main", "crosshair")
+    local index = table.find(hub.functionChildren, tab)
+    if index then table.remove(hub.functionChildren, index) end
+    table.insert(hub.functionChildren, 1, tab)
+    for order, child in hub.functionChildren do child.topbarItem.LayoutOrder = 19 + order end
     tab:CreateToggle({name = "Auto grab gun", value = cfg.autoGrab,
         callback = function(value) cfg.autoGrab = value; save() end})
     tab:CreateToggle({name = "Sheriff gun silent aim", value = cfg.enabled,
