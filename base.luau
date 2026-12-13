@@ -129,7 +129,7 @@ function Base.new(gameName)
         if self.options.functionsExpanded and self.functionChildren[1] then
             self.functionChildren[1]:Select()
         elseif childWasOpen then
-            self.window:Hide()
+            self.playerTab:Select()
         end
     end)
     refreshFunctions()
