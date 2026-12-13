@@ -205,7 +205,10 @@ return function(ui)
         equipped, weapon = heldFirearm()
         local camera = workspace.CurrentCamera
         circle.Visible = cfg.enabled and equipped ~= nil and camera ~= nil
-        if camera then circle.Position = UDim2.fromOffset(camera.ViewportSize.X/2, camera.ViewportSize.Y/2) end
+        if camera then
+            local center = camera.ViewportSize / 2 - aimGui.AbsolutePosition
+            circle.Position = UDim2.fromOffset(center.X, center.Y)
+        end
         circle.Size = UDim2.fromOffset(cfg.radius*2, cfg.radius*2)
         stroke.Color = color()
         retry += dt
