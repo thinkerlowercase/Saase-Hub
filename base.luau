@@ -18,7 +18,7 @@ function Base.new(gameName)
         options = {players = true, names = true, inventory = true, drones = true,
             nameMode = "Display name", font = "Gotham", distance = 10000, antiAfk = false,
             backgroundFile = "logo.png", backgroundOpacity = 10, backgroundEnabled = true,
-            droneFolderOpen = false},
+            droneFolderOpen = false, functionsExpanded = true, unlockFps = true},
         started = os.clock()}, {__index = Base})
     env.SaaseHub = self
     self.configPath = "Saase hub/" .. tostring(game.GameId) .. ".json"
@@ -99,9 +99,37 @@ function Base.new(gameName)
     self.gui.Name = "SaaseHubESP"
     self.gui.ResetOnSpawn = false
     self.gui.Parent = (gethui and gethui()) or game:GetService("CoreGui")
-    self.functions = self.window:CreateTab({name = "Functions", icon = "code"})
+    self.functions = self.window:CreateTab({name = "Functions", icon = "code", customOrder = 10})
     self.scripts = self.functions
-    local tab = self.window:CreateTab({name = "Player ESP", icon = "users"})
+    self.functionChildren = {}
+    self.functionSidebar = Instance.new("Frame")
+    self.functionSidebar.Name = "FunctionSubtabs"
+    self.functionSidebar.BackgroundTransparency = 1
+    self.functionSidebar.Size = UDim2.new(1, -24, 0, 0)
+    self.functionSidebar.AutomaticSize = Enum.AutomaticSize.Y
+    self.functionSidebar.LayoutOrder = 20
+    self.functionSidebar.Parent = self.window.tabList
+    local childrenLayout = Instance.new("UIListLayout")
+    childrenLayout.SortOrder = Enum.SortOrder.LayoutOrder
+    childrenLayout.Padding = UDim.new(0, 3)
+    childrenLayout.Parent = self.functionSidebar
+    local indent = Instance.new("UIPadding")
+    indent.PaddingLeft = UDim.new(0, 16)
+    indent.Parent = self.functionSidebar
+    local function refreshFunctions()
+        self.functionSidebar.Visible = self.options.functionsExpanded
+        self.functions.topbarItemTitle.Text = (self.options.functionsExpanded and "▼  " or "▶  ") .. "Functions"
+    end
+    self:Connect(self.functions.topbarItemInteract.MouseButton1Click, function()
+        self.options.functionsExpanded = not self.options.functionsExpanded
+        refreshFunctions()
+        if self.options.functionsExpanded and self.functionChildren[1] then
+            self.functionChildren[1]:Select()
+        elseif self.playerTab then self.playerTab:Select() end
+    end)
+    refreshFunctions()
+    local tab = self.window:CreateTab({name = "Player ESP", icon = "users", customOrder = 30})
+    self.playerTab = tab
     local function toggle(name, key)
         tab:CreateToggle({name = name, value = self.options[key], callback = function(v)
             self.options[key] = v
@@ -114,8 +142,25 @@ function Base.new(gameName)
         value = self.options.nameMode, callback = function(v) self.options.nameMode = v end})
     tab:CreateSlider({name = "Maximum distance", range = {100, 20000}, increment = 100,
         value = self.options.distance, suffix = " studs", callback = function(v) self.options.distance = v end})
-    self.settings = self.window:CreateTab({name = "Settings", icon = "settings"})
+    self.settings = self.window:CreateTab({name = "Settings", icon = "settings", customOrder = 40})
     local settings = self.settings
+    settings:CreateSection({name = "Performance"})
+    self.originalFpsCap = 60
+    if type(getfpscap) == "function" then
+        local ok, cap = pcall(getfpscap)
+        if ok and type(cap) == "number" then self.originalFpsCap = cap end
+    end
+    local function applyFps()
+        if type(setfpscap) ~= "function" then
+            if self.options.unlockFps then self:Notify("FPS unlocking is unavailable in this executor") end
+            return
+        end
+        local ok, err = pcall(setfpscap, self.options.unlockFps and 0 or self.originalFpsCap)
+        if not ok then self:Notify("Could not change FPS cap: " .. tostring(err)) end
+    end
+    settings:CreateToggle({name = "Unlock FPS", value = self.options.unlockFps,
+        callback = function(v) self.options.unlockFps = v; applyFps() end})
+    applyFps()
     settings:CreateDropdown({name = "ESP font", options = {"Gotham", "Arial", "Code", "SourceSans", "RobotoMono", "Fantasy"},
         value = self.options.font, callback = function(v) self.options.font = v end})
     settings:CreateSection({name = "Anti-AFK"})
@@ -202,6 +247,15 @@ function Base.new(gameName)
 end
 
 -- Clickable Rayfield folder header with collapsible child controls.
+function Base:CreateFunctionTab(name, icon)
+    local tab = self.window:CreateTab({name = name, icon = icon, customOrder = 20 + #self.functionChildren})
+    tab.topbarItem.Parent = self.functionSidebar
+    tab.topbarItem.Size = UDim2.new(1, 0, 0, 36)
+    table.insert(self.functionChildren, tab)
+    if self.options.functionsExpanded then tab:Select() else self.playerTab:Select() end
+    return tab
+end
+
 function Base:CreateFolder(tab, name, stateKey)
     local hub = self
     local folder = {children = {}, open = self.options[stateKey] == true}
@@ -343,6 +397,7 @@ end
 function Base:Destroy()
     if not self.alive then return end
     self:SaveConfig()
+    if self.originalFpsCap and type(setfpscap) == "function" then pcall(setfpscap, self.originalFpsCap) end
     self.alive = false
     for _, c in self.connections do c:Disconnect() end
     if self.gui then self.gui:Destroy() end
