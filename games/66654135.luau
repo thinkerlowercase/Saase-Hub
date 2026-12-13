@@ -13,13 +13,20 @@ return function(hub)
     local function save()
         pcall(function() writefile(path, game:GetService("HttpService"):JSONEncode(cfg)) end)
     end
-    local tab = hub:CreateFunctionTab("ESP", "eye")
+    local tab = hub:CreateFunctionTab("Highlights", "eye")
+    local esp = hub:CreateFunctionTab("ESP", "tag")
     tab:CreateText({text = "Red: murderer | Blue: sheriff / gun holder | Green: innocent"})
     for _, item in {{"Murderer highlight", "murderer"}, {"Sheriff highlight", "sheriff"},
         {"Innocent highlight", "innocent"}, {"Gun highlight", "gun"},
-        {"Coin highlight", "coins"}, {"Gun name ESP", "gunNames"}, {"Coin name ESP", "coinNames"}} do
+        {"Coin highlight", "coins"}} do
         local key = item[2]
         tab:CreateToggle({name = item[1], value = cfg[key], callback = function(value)
+            cfg[key] = value; save(); hub:Update()
+        end})
+    end
+    for _, item in {{"Gun name ESP", "gunNames"}, {"Coin name ESP", "coinNames"}} do
+        local key = item[2]
+        esp:CreateToggle({name = item[1], value = cfg[key], callback = function(value)
             cfg[key] = value; save(); hub:Update()
         end})
     end
