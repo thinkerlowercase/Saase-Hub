@@ -1,0 +1,238 @@
+-- Saase hub shared Rayfield Gen2 base.
+local Base = {}
+local Players = game:GetService("Players")
+local RunService = game:GetService("RunService")
+local LocalPlayer = Players.LocalPlayer
+local ROOT = "https://raw.githubusercontent.com/thinkerlowercase/Saase-Hub/main/"
+
+local function asset(path)
+    local custom = getcustomasset or getsynasset
+    if not custom or not isfile or not isfile(path) then return nil end
+    return custom(path)
+end
+
+function Base.new(gameName)
+    local env = getgenv()
+    if env.SaaseHub then env.SaaseHub:Destroy() end
+    local self = setmetatable({alive = true, connections = {}, marks = {},
+        options = {players = true, names = true, inventory = true, drones = true,
+            nameMode = "Display name", font = "Gotham", distance = 10000, antiAfk = false},
+        started = os.clock()}, {__index = Base})
+    env.SaaseHub = self
+    local logo
+    pcall(function()
+        if writefile and isfile and not isfile("Saase-hub-logo.png") then
+            writefile("Saase-hub-logo.png", game:HttpGet(ROOT .. "assets/logo.png"))
+        end
+        logo = asset("Saase-hub-logo.png")
+    end)
+    local Rayfield = loadstring(game:HttpGet("https://sirius.menu/gen2"))()
+    self.window = Rayfield:CreateWindow({name = "Saase hub", subtitle = gameName,
+        icon = logo, sidebarLayout = true, theme = "default"})
+    self.gui = Instance.new("ScreenGui")
+    self.gui.Name = "SaaseHubESP"
+    self.gui.ResetOnSpawn = false
+    self.gui.Parent = (gethui and gethui()) or game:GetService("CoreGui")
+    local tab = self.window:CreateTab({name = "Player ESP", icon = "users"})
+    local function toggle(name, key)
+        tab:CreateToggle({name = name, value = self.options[key], callback = function(v)
+            self.options[key] = v
+        end})
+    end
+    toggle("Player outlines", "players")
+    toggle("Name ESP", "names")
+    toggle("Inventory beneath name", "inventory")
+    tab:CreateDropdown({name = "Name style", options = {"Display name", "Username", "Both"},
+        value = "Display name", callback = function(v) self.options.nameMode = v end})
+    tab:CreateSlider({name = "Maximum distance", range = {100, 20000}, increment = 100,
+        value = 10000, suffix = " studs", callback = function(v) self.options.distance = v end})
+    self.settings = self.window:CreateTab({name = "Settings", icon = "settings"})
+    local settings = self.settings
+    settings:CreateDropdown({name = "ESP font", options = {"Gotham", "Arial", "Code", "SourceSans", "RobotoMono", "Fantasy"},
+        value = "Gotham", callback = function(v) self.options.font = v end})
+    settings:CreateSection({name = "Anti-AFK"})
+    settings:CreateToggle({name = "Prevent idle kick", value = false,
+        callback = function(v) self.options.antiAfk = v end})
+    self:Connect(LocalPlayer.Idled, function()
+        if not self.options.antiAfk then return end
+        local ok, err = pcall(function()
+            local vu = game:GetService("VirtualUser")
+            vu:CaptureController()
+            vu:ClickButton2(Vector2.new(0, 0))
+        end)
+        if not ok then self:Notify("Anti-AFK unavailable: " .. tostring(err)) end
+    end)
+    settings:CreateSection({name = "Session"})
+    local timer = settings:CreateText({text = "Session: 00:00:00"})
+    local fpsText = settings:CreateText({text = "FPS: measuring..."})
+    settings:CreateSection({name = "Background"})
+    local filename = "rune.png"
+    local opacity = 0.25
+    local background
+    local function setBackground()
+        local ok, err = pcall(function()
+            assert(not filename:find("..", 1, true) and not filename:find(":") and filename:sub(1,1) ~= "/" and filename:sub(1,1) ~= "\\", "Use a workspace-relative image filename")
+            local image = assert(asset(filename), "Workspace image missing or custom assets unavailable")
+            if not background then
+                background = Instance.new("ImageLabel")
+                background.Name = "SaaseBackground"
+                background.BackgroundTransparency = 1
+                background.Size = UDim2.fromScale(1, 1)
+                background.ScaleType = Enum.ScaleType.Crop
+                background.ZIndex = 1
+                background.Active = false
+                background.Parent = self.window.main
+                local corner = Instance.new("UICorner")
+                corner.CornerRadius = UDim.new(0, 12)
+                corner.Parent = background
+            end
+            background.Image = image
+            background.ImageTransparency = 1 - opacity
+            background.Visible = true
+        end)
+        if not ok then self:Notify(tostring(err)) end
+    end
+    settings:CreateInput({name = "Workspace image", value = filename, placeholder = "rune.png",
+        callback = function(v) filename = v end})
+    settings:CreateButton({name = "Apply background", callback = setBackground})
+    settings:CreateSlider({name = "Background opacity", range = {0, 100}, increment = 5, value = 25,
+        suffix = "%", callback = function(v)
+            opacity = v / 100
+            if background then background.ImageTransparency = 1 - opacity end
+        end})
+    settings:CreateButton({name = "Remove background", callback = function()
+        if background then background.Visible = false end
+    end})
+    settings:CreateButton({name = "Unload Saase hub", callback = function() self:Destroy() end})
+    local frames, elapsed, update = 0, 0, 0
+    self:Connect(RunService.RenderStepped, function(dt)
+        frames += 1
+        elapsed += dt
+        update += dt
+        if elapsed >= 1 then
+            fpsText:Set("FPS: " .. math.floor(frames / elapsed + 0.5))
+            local s = math.floor(os.clock() - self.started)
+            timer:Set(string.format("Session: %02d:%02d:%02d", math.floor(s/3600), math.floor(s/60)%60, s%60))
+            frames, elapsed = 0, 0
+        end
+        if update >= 0.2 then
+            update = 0
+            self:Update()
+        end
+    end)
+    self:Update()
+    return self
+end
+
+function Base:Connect(signal, fn)
+    local c = signal:Connect(fn)
+    table.insert(self.connections, c)
+    return c
+end
+
+function Base:Notify(text)
+    self.window:Notify({title = "Saase hub", content = text})
+end
+
+function Base:Name(player)
+    if self.options.nameMode == "Username" then return player.Name end
+    if self.options.nameMode == "Both" then return player.DisplayName .. " (@" .. player.Name .. ")" end
+    return player.DisplayName
+end
+
+function Base:Inventory(player)
+    local names, counts = {}, {}
+    local backpack = player:FindFirstChildOfClass("Backpack")
+    for _, container in {backpack or false, player.Character or false} do
+        if container then
+            for _, item in container:GetChildren() do
+                if item:IsA("Tool") then
+                    if not counts[item.Name] then table.insert(names, item.Name); counts[item.Name] = 0 end
+                    counts[item.Name] += 1
+                end
+            end
+        end
+    end
+    table.sort(names)
+    for i, name in names do
+        if counts[name] > 1 then names[i] = name .. " x" .. counts[name] end
+    end
+    if not backpack then return "Inventory: not replicated" end
+    return #names > 0 and ("Inventory: " .. table.concat(names, ", ")) or "Inventory: empty (visible items)"
+end
+
+function Base:Mark(model, part, text, color, outline, labels, seen)
+    seen[model] = true
+    local mark = self.marks[model]
+    if not mark then
+        local h = Instance.new("Highlight")
+        h.Adornee = model
+        h.DepthMode = Enum.HighlightDepthMode.AlwaysOnTop
+        h.FillTransparency = 0.75
+        h.OutlineTransparency = 0
+        h.Parent = self.gui
+        local b = Instance.new("BillboardGui")
+        b.AlwaysOnTop = true
+        b.Size = UDim2.fromOffset(340, 110)
+        b.StudsOffsetWorldSpace = Vector3.new(0, model:FindFirstChildOfClass("Humanoid") and 3.5 or 2, 0)
+        b.Parent = self.gui
+        local label = Instance.new("TextLabel")
+        label.Size = UDim2.fromScale(1, 1)
+        label.BackgroundTransparency = 1
+        label.TextSize = 14
+        label.TextStrokeTransparency = 0.2
+        label.TextWrapped = true
+        label.RichText = false
+        label.Parent = b
+        mark = {highlight = h, billboard = b, label = label}
+        self.marks[model] = mark
+    end
+    local camera = workspace.CurrentCamera
+    local distance = camera and (camera.CFrame.Position - part.Position).Magnitude or math.huge
+    local visible = distance <= self.options.distance
+    mark.highlight.Enabled = visible and outline
+    mark.highlight.FillColor = color
+    mark.highlight.OutlineColor = color
+    mark.billboard.Adornee = part
+    mark.billboard.Enabled = visible and labels
+    mark.billboard.MaxDistance = self.options.distance
+    mark.label.Text = text
+    mark.label.TextColor3 = color
+    mark.label.Font = Enum.Font[self.options.font] or Enum.Font.Gotham
+end
+
+function Base:Update()
+    if not self.alive then return end
+    local seen = {}
+    for _, p in Players:GetPlayers() do
+        local char = p.Character
+        local part = char and (char:FindFirstChild("Head") or char:FindFirstChild("HumanoidRootPart"))
+        if p ~= LocalPlayer and char and part then
+            local lines = {}
+            if self.options.names then table.insert(lines, self:Name(p)) end
+            if self.options.inventory then table.insert(lines, self:Inventory(p)) end
+            self:Mark(char, part, table.concat(lines, "\n"), Color3.fromRGB(100, 210, 255),
+                self.options.players, self.options.names or self.options.inventory, seen)
+        end
+    end
+    if self.updateGame then self.updateGame(self, seen) end
+    for model, mark in self.marks do
+        if not seen[model] or not model:IsDescendantOf(workspace) then
+            mark.highlight:Destroy()
+            mark.billboard:Destroy()
+            self.marks[model] = nil
+        end
+    end
+end
+
+function Base:Destroy()
+    if not self.alive then return end
+    self.alive = false
+    for _, c in self.connections do c:Disconnect() end
+    if self.gui then self.gui:Destroy() end
+    if self.window and not self.window.unloaded then self.window:Unload() end
+    if getgenv().SaaseHub == self then getgenv().SaaseHub = nil end
+end
+
+return Base
+
