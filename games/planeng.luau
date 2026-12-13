@@ -1,7 +1,7 @@
 -- PlaneNG collectible highlights, using the client's live sky target state.
 return function(hub)
     local HttpService = game:GetService("HttpService")
-    local cfg = {collectibles = true, mode = "Both", autoBuy = false, autoClaim = true}
+    local cfg = {collectibles = true, mode = "Both", autoBuy = false, autoClaim = true, crashHeight = 5000}
     local path = "Saase hub/" .. tostring(game.GameId) .. ".planeng.json"
     pcall(function()
         local saved = HttpService:JSONDecode(readfile(path))
@@ -14,6 +14,8 @@ return function(hub)
         end
     end)
     if not table.find({"Highlights", "Names", "Both"}, cfg.mode) then cfg.mode = "Both" end
+    if cfg.crashHeight ~= cfg.crashHeight then cfg.crashHeight = 5000 end
+    cfg.crashHeight = math.clamp(cfg.crashHeight, 1000, 15000)
     local function save()
         pcall(function() writefile(path, HttpService:JSONEncode(cfg)) end)
     end
@@ -42,8 +44,8 @@ return function(hub)
                 lowest = math.min(lowest, point.Y - section.rest[i + 3])
             end
         end
-        -- Keep the lowest part of every plane twelve studs above the surface.
-        return CFrame.new(target.X, seaLevel + 12 - lowest, target.Z) * rotation
+        -- Measure the selected height from the lowest part of the plane.
+        return CFrame.new(target.X, seaLevel + cfg.crashHeight - lowest, target.Z) * rotation
     end
     local function findOcean(ground, origin, half)
         local function openOcean(x, z)
@@ -120,6 +122,11 @@ return function(hub)
         return ok, err
     end
     tab:CreateButton({name = "Crash plane into ocean", callback = crashIntoWater})
+    tab:CreateSlider({name = "Ocean dive height", range = {1000, 15000}, increment = 500,
+        value = cfg.crashHeight, suffix = " studs", callback = function(value)
+            cfg.crashHeight = value
+            save()
+        end})
     crashStatus = tab:CreateText({text = "Crash: launch a plane, then press the button"})
     task.spawn(function()
         local remotes = game.ReplicatedStorage:WaitForChild("PlaneNGRemotes", 30)
