@@ -50,9 +50,6 @@ return function(ui)
     local aimGui = Instance.new("ScreenGui")
     aimGui.Name = "SaaseFPVAimCircle"
     aimGui.IgnoreGuiInset = true
-    aimGui.ScreenInsets = Enum.ScreenInsets.None
-    aimGui.SafeAreaCompatibility = Enum.SafeAreaCompatibility.None
-    aimGui.ClipToDeviceSafeArea = false
     aimGui.ResetOnSpawn = false
     aimGui.Parent = localPlayer:WaitForChild("PlayerGui")
     local circle = Instance.new("Frame")
@@ -206,7 +203,7 @@ return function(ui)
         local camera = workspace.CurrentCamera
         circle.Visible = cfg.enabled and equipped ~= nil and camera ~= nil
         if camera then
-            local center = camera.ViewportSize / 2 - aimGui.AbsolutePosition
+            local center = camera.ViewportSize / 2
             circle.Position = UDim2.fromOffset(center.X, center.Y)
         end
         circle.Size = UDim2.fromOffset(cfg.radius*2, cfg.radius*2)
