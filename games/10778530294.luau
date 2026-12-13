@@ -1,7 +1,8 @@
 -- FPV Simulator: universe 10778530294.
 return function(ui)
     local Players = game:GetService("Players")
-    local tab = ui.window:CreateTab({name = "Drone ESP", icon = "crosshair"})
+    local tab = ui.scripts
+    tab:CreateSection({name = "FPV Simulator — Drone ESP"})
     tab:CreateToggle({name = "Active player drone ESP", value = ui.options.drones,
         callback = function(v) ui.options.drones = v end})
     ui.updateGame = function(self, seen)
