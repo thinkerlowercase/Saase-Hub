@@ -80,7 +80,7 @@ local function setupMain(hub, state)
         return gun and gun:IsA("Tool") and gun:FindFirstChild("Shoot") and gun or nil
     end
     local target
-    local targetReason = "No active murderer"
+    local targetReason = "Waiting for the murderer"
     local rayParams = RaycastParams.new()
     rayParams.FilterType = Enum.RaycastFilterType.Exclude
     local function chooseTarget(origin)
@@ -88,14 +88,14 @@ local function setupMain(hub, state)
         if not camera then return nil end
         local center = UserInputService:GetMouseLocation()
         local best, distance = nil, math.huge
-        targetReason = "No active murderer"
+        targetReason = "Waiting for the murderer"
         for _, other in Players:GetPlayers() do
             if other ~= player and other:GetAttribute("Alive") == true and state.role(other) == "Murderer" then
                 local char = other.Character
                 local humanoid = char and char:FindFirstChildOfClass("Humanoid")
                 local head = char and char:FindFirstChild("Head")
                 if head and humanoid and humanoid.Health > 0 and not char:FindFirstChildOfClass("ForceField") then
-                    targetReason = "Murderer outside circle"
+                    targetReason = "Murderer is outside the circle"
                     local point, visible = camera:WorldToScreenPoint(head.Position)
                     local d = (Vector2.new(point.X,point.Y)-center).Magnitude
                     local score = not cfg.closest and target == head and -1 or d
@@ -112,7 +112,7 @@ local function setupMain(hub, state)
                             table.insert(ignore,hit.Instance)
                         end
                         if clear then best, distance = head,score
-                        else targetReason = "Murderer behind a wall" end
+                        else targetReason = "A wall is blocking the shot" end
                     end
                 end
             end
@@ -257,11 +257,11 @@ local function setupMain(hub, state)
         circle.Position = UDim2.fromOffset(mouse.X,mouse.Y)
         circle.Size = UDim2.fromOffset(cfg.radius*2,cfg.radius*2)
         stroke.Color = color()
-        local text = not cfg.enabled and "Silent aim: off" or not gun and "Silent aim: equip the sheriff gun"
+        local text = not cfg.enabled and "Silent aim: off" or not gun and "Silent aim: equip the gun during a round"
             or attachedGun and ("Silent aim: "..metrics.reason) or ("Silent aim: "..(hookError or "attaching..."))
         if text ~= lastStatus then lastStatus = text; status:Set(text) end
         local grabText = not cfg.autoGrab and "Auto grab: off" or grabbing and "Auto grab: collecting gun"
-            or gunOwned() and "Auto grab: gun collected" or "Auto grab: waiting for dropped gun"
+            or gunOwned() and "Auto grab: you have the gun" or "Auto grab: waiting for the gun to drop"
         if grabText ~= lastGrabStatus then lastGrabStatus = grabText; grabStatus:Set(grabText) end
     end)
     local elapsed = 0
@@ -294,7 +294,7 @@ return function(hub)
     end
     local tab = hub:CreateFunctionTab("Highlights", "eye")
     local esp = hub:CreateFunctionTab("ESP", "tag")
-    tab:CreateText({text = "Red: murderer | Blue: sheriff / gun holder | Green: innocent"})
+    tab:CreateText({text = "Murderer: red | Sheriff / gun holder: blue | Innocents: green"})
     for _, item in {{"Murderer highlight", "murderer"}, {"Sheriff highlight", "sheriff"},
         {"Innocent highlight", "innocent"}, {"Gun highlight", "gun"},
         {"Coin highlight", "coins"}} do
