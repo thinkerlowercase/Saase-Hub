@@ -1,6 +1,7 @@
 -- Saase hub: load shared UI and select game by universe ID.
 local root = "https://raw.githubusercontent.com/thinkerlowercase/Saase-Hub/main/"
-local ui = loadstring(game:HttpGet(root .. "base.luau"))()
+local revision = game:GetService("HttpService"):GenerateGUID(false)
+local ui = loadstring(game:HttpGet(root .. "base.luau?v=" .. revision))()
 local games = {
     [66654135] = {module = "games/66654135.luau"}, -- Murder Mystery 2
     [10778530294] = {module = "games/10778530294.luau"},
@@ -11,7 +12,7 @@ pcall(function() name = game:GetService("MarketplaceService"):GetProductInfo(gam
 local hub = ui.new(name)
 if entry then
     local ok, err = pcall(function()
-        loadstring(game:HttpGet(root .. entry.module))()(hub)
+        loadstring(game:HttpGet(root .. entry.module .. "?v=" .. revision))()(hub)
     end)
     if not ok then hub:Notify("Game module failed: " .. tostring(err)) end
 else
@@ -32,4 +33,3 @@ else
 end
 print("Saase hub ready", game.GameId, game.PlaceId)
 return hub
-
