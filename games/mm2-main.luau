@@ -2,6 +2,7 @@
 return function(hub, state)
     local Players = game:GetService("Players")
     local RunService = game:GetService("RunService")
+    local UserInputService = game:GetService("UserInputService")
     local player = Players.LocalPlayer
     local cfg = {autoGrab = false, enabled = false, radius = 150, closest = false, color = {255,255,255}}
     local path = "Saase hub/66654135.main.json"
@@ -31,7 +32,7 @@ return function(hub, state)
         callback = function(value) cfg.autoGrab = value; save() end})
     tab:CreateToggle({name = "Sheriff gun silent aim", value = cfg.enabled,
         callback = function(value) cfg.enabled = value; save() end})
-    tab:CreateToggle({name = "Target closest to crosshair", value = cfg.closest,
+    tab:CreateToggle({name = "Target closest to mouse", value = cfg.closest,
         callback = function(value) cfg.closest = value; save() end})
     tab:CreateSlider({name = "Circle radius", range = {25,600}, increment = 5, value = cfg.radius,
         suffix = " px", callback = function(value) cfg.radius = value; save() end})
@@ -82,7 +83,7 @@ return function(hub, state)
     local function chooseTarget(origin)
         local camera = workspace.CurrentCamera
         if not camera then return nil end
-        local center = camera.ViewportSize/2
+        local center = UserInputService:GetMouseLocation()
         local best, distance = nil, math.huge
         rayParams.FilterDescendantsInstances = {player.Character,camera}
         for _, other in Players:GetPlayers() do
@@ -91,7 +92,7 @@ return function(hub, state)
                 local humanoid = char and char:FindFirstChildOfClass("Humanoid")
                 local head = char and char:FindFirstChild("Head")
                 if head and humanoid and humanoid.Health > 0 and not char:FindFirstChildOfClass("ForceField") then
-                    local point, visible = camera:WorldToViewportPoint(head.Position)
+                    local point, visible = camera:WorldToScreenPoint(head.Position)
                     local d = (Vector2.new(point.X,point.Y)-center).Magnitude
                     local score = not cfg.closest and target == head and -1 or d
                     if visible and d <= cfg.radius and score < distance then
@@ -229,7 +230,8 @@ return function(hub, state)
         if cfg.enabled and gun and not attachedGun and retry >= 2 then retry = 0; attach(gun) end
         local camera = workspace.CurrentCamera
         circle.Visible = cfg.enabled and gun ~= nil and camera ~= nil
-        if camera then circle.Position = UDim2.fromOffset(camera.ViewportSize.X/2,camera.ViewportSize.Y/2) end
+        local mouse = UserInputService:GetMouseLocation()
+        circle.Position = UDim2.fromOffset(mouse.X,mouse.Y)
         circle.Size = UDim2.fromOffset(cfg.radius*2,cfg.radius*2)
         stroke.Color = color()
         local text = not cfg.enabled and "Silent aim: off" or not gun and "Silent aim: equip the sheriff gun"
