@@ -94,6 +94,27 @@ return function(hub)
         Hero = Color3.fromRGB(45, 125, 255), Innocent = Color3.fromRGB(65, 235, 100)}
     local keys = {Murderer = "murderer", Sheriff = "sheriff", Hero = "sheriff", Innocent = "innocent"}
     local roles, lastRoles = {}, 0
+    local roundActive, roundEpoch = false, 0
+    for _, player in Players:GetPlayers() do
+        if player:GetAttribute("Alive") == true then roundActive = true; break end
+    end
+    local gameplay = game.ReplicatedStorage:WaitForChild("Remotes"):WaitForChild("Gameplay")
+    local function setRound(active)
+        roundEpoch += 1
+        roundActive = active
+        roles, lastRoles = {}, 0
+        hub:Update()
+    end
+    for _, name in {"GameOver", "RoundEndFade"} do
+        local event = gameplay:FindFirstChild(name)
+        if event and event:IsA("RemoteEvent") then
+            hub:Connect(event.OnClientEvent, function() setRound(false) end)
+        end
+    end
+    local start = gameplay:FindFirstChild("RoundStart")
+    if start and start:IsA("RemoteEvent") then
+        hub:Connect(start.OnClientEvent, function() setRound(true) end)
+    end
     local tracked, coinMarks, coinLabels = {}, {}, {}
     local folder = Instance.new("Folder")
     folder.Name = "MM2CoinHighlights"
@@ -117,16 +138,20 @@ return function(hub)
             local remotes = game.ReplicatedStorage:FindFirstChild("Remotes")
             local gameplay = remotes and remotes:FindFirstChild("Gameplay")
             local remote = gameplay and gameplay:FindFirstChild("GetCurrentPlayerData")
-            if remote and remote:IsA("RemoteFunction") then
+            if roundActive and remote and remote:IsA("RemoteFunction") then
+                local epoch = roundEpoch
                 local ok, data = pcall(function() return remote:InvokeServer() end)
                 if not hub.alive then return end
-                if ok and type(data) == "table" then roles = data; lastRoles = os.clock() end
+                if ok and type(data) == "table" and roundActive and epoch == roundEpoch then
+                    roles = data; lastRoles = os.clock()
+                end
             end
             task.wait(1)
         end
     end)
     hub.mm2 = {config = cfg, coinMarks = coinMarks, coinLabels = coinLabels, tracked = tracked,
         collisionFolder = collisionFolder, clearCollisions = clearCollisions}
+    hub.customPlayerESP = true
     hub.updateGame = function(self, seen)
         updateCollisions()
         local counts = {Murderer = 0, Sheriff = 0, Innocent = 0, gun = 0, coins = 0}
@@ -134,7 +159,8 @@ return function(hub)
             local character = player.Character
             local part = character and (character:FindFirstChild("Head") or character:FindFirstChild("HumanoidRootPart"))
             if player ~= Players.LocalPlayer and part then
-                local data = os.clock() - lastRoles < 4 and roles[player.Name]
+                local data = roundActive and player:GetAttribute("Alive") == true
+                    and os.clock() - lastRoles < 4 and roles[player.Name]
                 local humanoid = character:FindFirstChildOfClass("Humanoid")
                 local role = data and not data.Dead and not data.Killed and humanoid and humanoid.Health > 0 and data.Role
                 local key = role and keys[role]
