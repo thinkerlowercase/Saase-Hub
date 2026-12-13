@@ -2,31 +2,90 @@
 -- Shared UI is created by loader.luau and passed into this module.
 return function(hub)
     local Players = game:GetService("Players")
-    local cfg = {murderer = true, sheriff = true, innocent = true, gun = true, coins = true}
+    local cfg = {murderer = true, sheriff = true, innocent = true, gun = true, coins = false,
+        gunNames = true, coinNames = true, antiFling = false, defaultsVersion = 2}
     local path = "Saase hub/66654135.highlights.json"
     pcall(function()
         local saved = game:GetService("HttpService"):JSONDecode(readfile(path))
         for key in cfg do if type(saved[key]) == "boolean" then cfg[key] = saved[key] end end
+        if saved.defaultsVersion ~= 2 then cfg.coins = false end
     end)
     local function save()
         pcall(function() writefile(path, game:GetService("HttpService"):JSONEncode(cfg)) end)
     end
-    local tab = hub:CreateFunctionTab("MM2 highlights", "eye")
+    local tab = hub:CreateFunctionTab("ESP", "eye")
     tab:CreateText({text = "Red: murderer | Blue: sheriff / gun holder | Green: innocent"})
     for _, item in {{"Murderer highlight", "murderer"}, {"Sheriff highlight", "sheriff"},
-        {"Innocent highlight", "innocent"}, {"Dropped sheriff gun highlight", "gun"},
-        {"Coins through walls", "coins"}} do
+        {"Innocent highlight", "innocent"}, {"Gun highlight", "gun"},
+        {"Coin highlight", "coins"}, {"Gun name ESP", "gunNames"}, {"Coin name ESP", "coinNames"}} do
         local key = item[2]
         tab:CreateToggle({name = item[1], value = cfg[key], callback = function(value)
             cfg[key] = value; save(); hub:Update()
         end})
     end
+    local misc = hub:CreateFunctionTab("Misc", "settings")
+    local collisionFolder = Instance.new("Folder")
+    collisionFolder.Name = "MM2PlayerNoCollision"
+    collisionFolder.Parent = workspace
+    local collisionPairs = {}
+    local function clearCollisions()
+        collisionFolder:ClearAllChildren()
+        table.clear(collisionPairs)
+    end
+    misc:CreateToggle({name = "Anti fling", value = cfg.antiFling, callback = function(value)
+        cfg.antiFling = value
+        if not value then clearCollisions() end
+        save()
+    end})
+    -- Pair only local and remote character parts; world collision stays intact.
+    local function updateCollisions()
+        if not cfg.antiFling then return end
+        local character = Players.LocalPlayer.Character
+        local localParts, remoteParts, active = {}, {}, {}
+        if character then
+            for _, part in character:GetDescendants() do
+                if part:IsA("BasePart") then table.insert(localParts, part); active[part] = true end
+            end
+        end
+        for _, player in Players:GetPlayers() do
+            if player ~= Players.LocalPlayer and player.Character then
+                for _, part in player.Character:GetDescendants() do
+                    if part:IsA("BasePart") then table.insert(remoteParts, part); active[part] = true end
+                end
+            end
+        end
+        for localPart, pairs in collisionPairs do
+            for remotePart, constraint in pairs do
+                if not active[localPart] or not active[remotePart] then constraint:Destroy(); pairs[remotePart] = nil end
+            end
+            if not active[localPart] then collisionPairs[localPart] = nil end
+        end
+        for _, localPart in localParts do
+            local pairs = collisionPairs[localPart] or {}
+            collisionPairs[localPart] = pairs
+            for _, remotePart in remoteParts do
+                if not pairs[remotePart] then
+                    local constraint = Instance.new("NoCollisionConstraint")
+                    constraint.Part0 = localPart
+                    constraint.Part1 = remotePart
+                    constraint.Parent = collisionFolder
+                    pairs[remotePart] = constraint
+                end
+            end
+        end
+    end
+    local destroy = hub.Destroy
+    hub.Destroy = function(self)
+        collisionFolder:Destroy()
+        destroy(self)
+    end
+    tab:Select()
     -- Colors carry roles; shared name/inventory controls stay independent.
     local colors = {Murderer = Color3.fromRGB(255, 55, 55), Sheriff = Color3.fromRGB(45, 125, 255),
         Hero = Color3.fromRGB(45, 125, 255), Innocent = Color3.fromRGB(65, 235, 100)}
     local keys = {Murderer = "murderer", Sheriff = "sheriff", Hero = "sheriff", Innocent = "innocent"}
     local roles, lastRoles = {}, 0
-    local tracked, coinMarks = {}, {}
+    local tracked, coinMarks, coinLabels = {}, {}, {}
     local folder = Instance.new("Folder")
     folder.Name = "MM2CoinHighlights"
     folder.Parent = hub.gui
@@ -42,6 +101,7 @@ return function(hub)
     hub:Connect(workspace.DescendantRemoving, function(object)
         tracked[object] = nil
         if coinMarks[object] then coinMarks[object]:Destroy(); coinMarks[object] = nil end
+        if coinLabels[object] then coinLabels[object]:Destroy(); coinLabels[object] = nil end
     end)
     task.spawn(function()
         while hub.alive do
@@ -56,8 +116,10 @@ return function(hub)
             task.wait(1)
         end
     end)
-    hub.mm2 = {config = cfg, coinMarks = coinMarks, tracked = tracked}
+    hub.mm2 = {config = cfg, coinMarks = coinMarks, coinLabels = coinLabels, tracked = tracked,
+        collisionFolder = collisionFolder, clearCollisions = clearCollisions}
     hub.updateGame = function(self, seen)
+        updateCollisions()
         local counts = {Murderer = 0, Sheriff = 0, Innocent = 0, gun = 0, coins = 0}
         for _, player in Players:GetPlayers() do
             local character = player.Character
@@ -82,13 +144,37 @@ return function(hub)
         local camera = workspace.CurrentCamera
         for object, kind in tracked do
             if not object:IsDescendantOf(workspace) then continue end
-            if kind == "gun" and cfg.gun then
+            if kind == "gun" and (cfg.gun or cfg.gunNames) then
                 local part = object:IsA("BasePart") and object or object:FindFirstChildWhichIsA("BasePart", true)
                 if part then
-                    self:Mark(object, part, "", Color3.fromRGB(255, 200, 40), true, false, seen)
+                    self:Mark(object, part, "Gun", Color3.fromRGB(255, 200, 40), cfg.gun, cfg.gunNames, seen)
                     counts.gun += 1
                 end
             elseif kind == "coin" then
+                local label = coinLabels[object]
+                if cfg.coinNames and not label then
+                    label = Instance.new("BillboardGui")
+                    label.Name = "CoinNameESP"
+                    label.Adornee = object
+                    label.AlwaysOnTop = true
+                    label.Size = UDim2.fromOffset(80, 24)
+                    label.StudsOffsetWorldSpace = Vector3.new(0, 1, 0)
+                    local text = Instance.new("TextLabel")
+                    text.Size = UDim2.fromScale(1, 1)
+                    text.BackgroundTransparency = 1
+                    text.Text = "Coin"
+                    text.TextSize = 14
+                    text.TextColor3 = Color3.fromRGB(255, 210, 35)
+                    text.TextStrokeTransparency = 0.2
+                    text.Parent = label
+                    label.Parent = folder
+                    coinLabels[object] = label
+                end
+                if label then
+                    label.Enabled = cfg.coinNames and object.Transparency < 1
+                    label.MaxDistance = self.options.distance
+                    label.TextLabel.Font = Enum.Font[self.options.font] or Enum.Font.Gotham
+                end
                 local visible = cfg.coins and object.Transparency < 1 and camera
                     and (camera.CFrame.Position - object.Position).Magnitude <= self.options.distance
                 local mark = coinMarks[object]
