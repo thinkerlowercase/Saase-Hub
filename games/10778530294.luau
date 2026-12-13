@@ -2,7 +2,7 @@
 return function(ui)
     local Players = game:GetService("Players")
     local tab = ui.window:CreateTab({name = "Drone ESP", icon = "crosshair"})
-    tab:CreateToggle({name = "Active player drone ESP", value = true,
+    tab:CreateToggle({name = "Active player drone ESP", value = ui.options.drones,
         callback = function(v) ui.options.drones = v end})
     ui.updateGame = function(self, seen)
         if not self.options.drones then return end
