@@ -236,4 +236,14 @@ return function(hub)
     end
     hub:Update()
     save()
+    local main = loadstring(game:HttpGet("https://raw.githubusercontent.com/thinkerlowercase/Saase-Hub/main/games/mm2-main.luau"))()
+    main(hub, {
+        active = function() return roundActive end,
+        role = function(player)
+            if not roundActive or player:GetAttribute("Alive") ~= true or os.clock()-lastRoles >= 4 then return nil end
+            local data = roles[player.Name]
+            return data and not data.Dead and not data.Killed and data.Role or nil
+        end,
+    })
+    tab:Select()
 end
