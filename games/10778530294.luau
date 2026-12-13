@@ -66,7 +66,7 @@ return function(ui)
     local function color() return Color3.fromRGB(cfg.color[1], cfg.color[2], cfg.color[3]) end
     aimTab:CreateToggle({name = "Silent aim (firearms only)", value = cfg.enabled,
         callback = function(v) cfg.enabled = v; saveAim() end})
-    aimTab:CreateToggle({name = "Target closest to you (players and drones)", value = cfg.closest,
+    aimTab:CreateToggle({name = "Target closest (ppl + drone)", value = cfg.closest,
         callback = function(v) cfg.closest = v; saveAim() end})
     aimTab:CreateSlider({name = "Circle radius", range = {25, 600}, increment = 5, value = cfg.radius,
         suffix = " px", callback = function(v) cfg.radius = v; saveAim() end})
