@@ -385,6 +385,7 @@ end
 function Base:Update()
     if not self.alive then return end
     local seen = {}
+    if not self.customPlayerESP then
     for _, p in Players:GetPlayers() do
         local char = p.Character
         local part = char and (char:FindFirstChild("Head") or char:FindFirstChild("HumanoidRootPart"))
@@ -395,6 +396,7 @@ function Base:Update()
             self:Mark(char, part, table.concat(lines, "\n"), Color3.fromRGB(100, 210, 255),
                 self.options.players, self.options.names or self.options.inventory, seen)
         end
+    end
     end
     if self.updateGame then self.updateGame(self, seen) end
     for model, mark in self.marks do
@@ -419,4 +421,3 @@ function Base:Destroy()
 end
 
 return Base
-
