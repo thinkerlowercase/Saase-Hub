@@ -3,8 +3,8 @@ local root = "https://raw.githubusercontent.com/thinkerlowercase/Saase-Hub/main/
 local revision = game:GetService("HttpService"):GenerateGUID(false)
 local ui = loadstring(game:HttpGet(root .. "base.luau?v=" .. revision))()
 local games = {
-    [66654135] = {module = "games/66654135.luau"}, -- Murder Mystery 2
-    [10778530294] = {module = "games/10778530294.luau"},
+    [66654135] = {module = "games/mm2.luau"}, -- Murder Mystery 2
+    [10778530294] = {module = "games/fpv.luau"},
 }
 local entry = games[game.GameId]
 local name = "Game " .. tostring(game.GameId)
