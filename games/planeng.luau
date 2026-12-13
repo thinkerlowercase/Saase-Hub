@@ -1,7 +1,7 @@
 -- PlaneNG collectible highlights, using the client's live sky target state.
 return function(hub)
     local HttpService = game:GetService("HttpService")
-    local cfg = {collectibles = true, mode = "Both", autoBuy = false}
+    local cfg = {collectibles = true, mode = "Both", autoBuy = false, autoClaim = true}
     local path = "Saase hub/" .. tostring(game.GameId) .. ".planeng.json"
     pcall(function()
         local saved = HttpService:JSONDecode(readfile(path))
@@ -31,6 +31,9 @@ return function(hub)
     end
     toggle("Auto buy next plane", "autoBuy")
     local buyStatus = tab:CreateText({text = "Auto buy: off"})
+    toggle("Auto claim rewards", "autoClaim")
+    local rewardStatus = tab:CreateText({text = "Rewards: waiting for profile"})
+    tab:CreateText({text = "Claims daily rewards, completed missions and the crash index. Christmas milestones are awarded automatically."})
     toggle("Balloon and present ESP", "collectibles")
     tab:CreateDropdown({name = "Collectible ESP mode", options = {"Highlights", "Names", "Both"},
         value = cfg.mode, callback = function(value)
@@ -44,6 +47,77 @@ return function(hub)
     local status = tab:CreateText({text = "Collectibles: waiting for the game"})
     local sky
     local shopState, planeConfig, shopRemote
+    local function readyRewards(profile, config, missionsUnlocked, now)
+        local rewards = {}
+        if type(profile) ~= "table" then return rewards end
+        local day = math.floor(now / 86400)
+        if type(profile.Daily) == "table" and profile.Daily.last ~= day then
+            table.insert(rewards, {action = "ClaimDaily", key = "daily:" .. day})
+        end
+        if missionsUnlocked then
+            for _, mission in pairs(profile.Missions and profile.Missions.list or {}) do
+                if mission.id and not mission.claimed and (tonumber(mission.have) or 0) >= (tonumber(mission.need) or math.huge) then
+                    table.insert(rewards, {action = "ClaimMission", id = mission.id, key = "mission:" .. tostring(mission.id)})
+                end
+            end
+        end
+        for _, kind in ipairs(config.CrashKinds or {}) do
+            if (tonumber(profile.Index and profile.Index[kind.id]) or 0) > 0
+                and not (profile.IndexClaimed and profile.IndexClaimed[kind.id]) then
+                table.insert(rewards, {action = "ClaimIndexAll", key = "index"})
+                break
+            end
+        end
+        return rewards
+    end
+    task.spawn(function()
+        local cooldown, claimed = {}, 0
+        local state, config, unlocks, remote
+        local lastResult = "waiting for earned rewards"
+        while hub.alive do
+            if cfg.autoClaim then
+                local ok, err = pcall(function()
+                    if not state or not remote then
+                        local root = game.ReplicatedStorage:FindFirstChild("PlaneNG")
+                        local remotes = game.ReplicatedStorage:FindFirstChild("PlaneNGRemotes")
+                        if not root or not root:FindFirstChild("Client") or not remotes then return end
+                        state = require(root.Client.State)
+                        config = require(root.Config)
+                        unlocks = require(root.Client.Unlocks)
+                        remote = remotes:FindFirstChild("Meta")
+                    end
+                    if not state.Profile or not remote then return end
+                    local rewards = readyRewards(state.Profile, config, unlocks.Has("Missions", state.Profile),
+                        workspace:GetServerTimeNow())
+                    for _, reward in ipairs(rewards) do
+                        if not hub.alive or not cfg.autoClaim then break end
+                        if os.clock() >= (cooldown[reward.key] or 0) then
+                            cooldown[reward.key] = os.clock() + 30
+                            local accepted, reason
+                            if reward.id then
+                                accepted, reason = remote:InvokeServer(reward.action, reward.id)
+                            else
+                                accepted, reason = remote:InvokeServer(reward.action)
+                            end
+                            if accepted == true then
+                                claimed += 1
+                                lastResult = reward.action == "ClaimDaily" and "daily claimed"
+                                    or reward.action == "ClaimMission" and "mission claimed" or "crash index claimed"
+                            else lastResult = tostring(reason or "claim rejected") end
+                            task.wait(0.5)
+                        end
+                    end
+                    if hub.alive then
+                        local gifts = state.Profile and state.Profile.Gifts
+                        local xmas = type(gifts) == "table" and (" | Xmas: " .. tostring(gifts.step or 0) .. " milestones (automatic)") or ""
+                        rewardStatus:Set("Rewards: " .. claimed .. " claims — " .. lastResult .. xmas)
+                    end
+                end)
+                if not ok and hub.alive then rewardStatus:Set("Rewards: " .. tostring(err)) end
+            elseif hub.alive then rewardStatus:Set("Auto claim: off") end
+            task.wait(5)
+        end
+    end)
     local function nextPlane(profile, config)
         config = config or planeConfig
         if not config or type(profile) ~= "table" or type(profile.Planes) ~= "table" then return nil end
@@ -151,7 +225,7 @@ return function(hub)
             or "Collectibles: waiting for the game"
         if message ~= lastStatus then lastStatus = message; status:Set(message) end
     end
-    hub.planeng = {config = cfg, nextPlane = nextPlane}
+    hub.planeng = {config = cfg, nextPlane = nextPlane, readyRewards = readyRewards}
     save()
     hub:Update()
     tab:Select()
