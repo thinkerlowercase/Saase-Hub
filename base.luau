@@ -123,13 +123,11 @@ function Base.new(gameName)
     -- This sidebar row is a folder header, not a content page.
     self.functions.Select = function() end
     self:Connect(self.functions.topbarItemInteract.MouseButton1Click, function()
-        local childWasOpen = table.find(self.functionChildren, self.window.selectedTab) ~= nil
         self.options.functionsExpanded = not self.options.functionsExpanded
         refreshFunctions()
-        if self.options.functionsExpanded and self.functionChildren[1] then
+        if self.options.functionsExpanded and self.functionChildren[1]
+            and not table.find(self.functionChildren, self.window.selectedTab) then
             self.functionChildren[1]:Select()
-        elseif childWasOpen then
-            self.playerTab:Select()
         end
     end)
     refreshFunctions()
