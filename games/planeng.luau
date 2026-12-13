@@ -1,14 +1,19 @@
 -- PlaneNG collectible highlights, using the client's live sky target state.
 return function(hub)
     local HttpService = game:GetService("HttpService")
-    local cfg = {balloons = true, presents = true, labels = true}
+    local cfg = {collectibles = true, mode = "Both", autoBuy = false}
     local path = "Saase hub/" .. tostring(game.GameId) .. ".planeng.json"
     pcall(function()
         local saved = HttpService:JSONDecode(readfile(path))
         for key, default in cfg do
             if type(saved[key]) == type(default) then cfg[key] = saved[key] end
         end
+        if saved.collectibles == nil then
+            cfg.collectibles = saved.balloons ~= false or saved.presents ~= false
+            cfg.mode = saved.labels == false and "Highlights" or "Both"
+        end
     end)
+    if not table.find({"Highlights", "Names", "Both"}, cfg.mode) then cfg.mode = "Both" end
     local function save()
         pcall(function() writefile(path, HttpService:JSONEncode(cfg)) end)
     end
@@ -24,11 +29,85 @@ return function(hub)
             hub:Update()
         end})
     end
-    toggle("Balloon highlights", "balloons")
-    toggle("Present highlights", "presents")
-    toggle("Collectible names and distance", "labels")
+    toggle("Auto buy next plane", "autoBuy")
+    local buyStatus = tab:CreateText({text = "Auto buy: off"})
+    toggle("Balloon and present ESP", "collectibles")
+    tab:CreateDropdown({name = "Collectible ESP mode", options = {"Highlights", "Names", "Both"},
+        value = cfg.mode, callback = function(value)
+            if type(value) == "table" then value = value[1] end
+            if table.find({"Highlights", "Names", "Both"}, value) then
+                cfg.mode = value
+                save()
+                hub:Update()
+            end
+        end})
     local status = tab:CreateText({text = "Collectibles: waiting for the game"})
     local sky
+    local shopState, planeConfig, shopRemote
+    local function nextPlane(profile, config)
+        config = config or planeConfig
+        if not config or type(profile) ~= "table" or type(profile.Planes) ~= "table" then return nil end
+        for _, id in ipairs(config.PlaneOrder) do
+            local plane = config.Planes[id]
+            if plane and not plane.robux and profile.Planes[id] == nil then return id, plane end
+        end
+    end
+    task.spawn(function()
+        local retryAt, pending, pendingUntil = 0, nil, 0
+        while hub.alive do
+            local message = "Auto buy: off"
+            if cfg.autoBuy then
+                local ok, err = pcall(function()
+                    if not shopState or not shopRemote then
+                        local root = game.ReplicatedStorage:FindFirstChild("PlaneNG")
+                        local remotes = game.ReplicatedStorage:FindFirstChild("PlaneNGRemotes")
+                        if not root or not root:FindFirstChild("Client") or not remotes then return end
+                        planeConfig = require(root.Config)
+                        shopState = require(root.Client.State)
+                        shopRemote = remotes:FindFirstChild("Shop")
+                    end
+                    local profile = shopState.Profile
+                    message = "Auto buy: waiting for profile"
+                    if not profile or type(profile.Planes) ~= "table" or not shopRemote then return end
+                    if pending then
+                        if profile.Planes[pending] ~= nil then pending = nil
+                        elseif os.clock() < pendingUntil then
+                            message = "Auto buy: waiting for purchase confirmation"
+                            return
+                        else pending = nil end
+                    end
+                    local id, plane = nextPlane(profile)
+                    if not id then message = "Auto buy: all cash planes owned"; return end
+                    local price, level = tonumber(plane.price), tonumber(plane.level) or 1
+                    if not price or price < 0 then message = "Auto buy: price unavailable"; return end
+                    if (tonumber(profile.Level) or 1) < level then
+                        message = "Next: " .. plane.name .. " — requires level " .. level
+                    elseif (tonumber(profile.Cash) or 0) < price then
+                        message = "Next: " .. plane.name .. " — needs $" .. math.ceil(price - (tonumber(profile.Cash) or 0))
+                    elseif os.clock() >= retryAt then
+                        if not hub.alive or not cfg.autoBuy then return end
+                        message = "Buying " .. plane.name
+                        retryAt = os.clock() + 10
+                        -- One request at a time; ownership must sync before advancing.
+                        pending, pendingUntil = id, os.clock() + 15
+                        local accepted, reason = shopRemote:InvokeServer("BuyPlane", id)
+                        if not hub.alive then return end
+                        if accepted == true then
+                            message = "Bought " .. plane.name
+                        else
+                            pending = nil
+                            message = "Auto buy: " .. tostring(reason or "purchase rejected")
+                        end
+                    else
+                        message = "Auto buy: waiting before next purchase"
+                    end
+                end)
+                if not ok then message = "Auto buy: " .. tostring(err) end
+            end
+            if hub.alive then buyStatus:Set(message) end
+            task.wait(1)
+        end
+    end)
     task.spawn(function()
         while hub.alive and not sky do
             local root = game:GetService("ReplicatedStorage"):FindFirstChild("PlaneNG")
@@ -56,14 +135,14 @@ return function(hub)
                 if (balloon or present) and item.alive and not (item.off or item.fall or item.gone or item.hidden)
                     and model and model:IsDescendantOf(workspace) and part and part:IsDescendantOf(model) then
                     if balloon then balloons += 1 else presents += 1 end
-                    local enabled = balloon and cfg.balloons or present and cfg.presents
+                    local enabled = cfg.collectibles
                     if enabled then
                         local name = balloon and "Balloon" or kind == "GiantPresent" and "Giant present" or "Present"
                         local distance = camera and (camera.CFrame.Position - part.Position).Magnitude
                         local text = name .. (distance and ("\n" .. math.floor(distance / 3.2 + 0.5) .. " m") or "")
                         self:Mark(model, part, text,
                             balloon and Color3.fromRGB(255, 205, 70) or Color3.fromRGB(100, 255, 150),
-                            true, cfg.labels, seen)
+                            cfg.mode ~= "Names", cfg.mode ~= "Highlights", seen)
                     end
                 end
             end
@@ -72,8 +151,9 @@ return function(hub)
             or "Collectibles: waiting for the game"
         if message ~= lastStatus then lastStatus = message; status:Set(message) end
     end
-    hub.planeng = {config = cfg}
+    hub.planeng = {config = cfg, nextPlane = nextPlane}
     save()
     hub:Update()
     tab:Select()
 end
+
