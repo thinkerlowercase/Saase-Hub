@@ -1,10 +1,9 @@
 -- FPV Simulator: universe 10778530294.
 return function(ui)
     local Players = game:GetService("Players")
-    local tab = ui.functions
-    local folder = ui:CreateFolder(tab, "Drone stuff", "droneFolderOpen")
-    folder:Add(tab:CreateToggle({name = "Drone highlights", value = ui.options.drones,
-        callback = function(v) ui.options.drones = v end}))
+    local tab = ui:CreateFunctionTab("Drone stuff", "crosshair")
+    tab:CreateToggle({name = "Drone highlights", value = ui.options.drones,
+        callback = function(v) ui.options.drones = v end})
     ui.updateGame = function(self, seen)
         if not self.options.drones then return end
         local folder = workspace:FindFirstChild("RemoteDrones")
