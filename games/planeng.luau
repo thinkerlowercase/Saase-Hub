@@ -33,6 +33,30 @@ return function(hub)
     local buyStatus = tab:CreateText({text = "Auto buy: off"})
     local crashStatus
     local crashBusy = false
+    local function findOcean(ground, origin, half)
+        local function openOcean(x, z)
+            -- Require a broad patch at sea level, inside the actual terrain map.
+            -- Rivers fail the surrounding samples; the elevated lake fails the height check.
+            if math.abs(x) + 1500 >= half or math.abs(z) + 1500 >= half then return false end
+            for dx = -1500, 1500, 500 do
+                for dz = -1500, 1500, 500 do
+                    if not ground.IsWater(x + dx, z + dz)
+                        or ground.Height(x + dx, z + dz) > ground.SeaLevel + 0.5 then return false end
+                end
+            end
+            return true
+        end
+        if openOcean(origin.X, origin.Z) then
+            return Vector3.new(origin.X, ground.SeaLevel + 180, origin.Z)
+        end
+        for ring = 1, 48 do
+            for step = 0, 63 do
+                local angle = step * math.pi * 2 / 64
+                local x, z = origin.X + math.cos(angle) * ring * 750, origin.Z + math.sin(angle) * ring * 750
+                if openOcean(x, z) then return Vector3.new(x, ground.SeaLevel + 180, z) end
+            end
+        end
+    end
     local function crashIntoWater()
         if crashBusy then return end
         crashBusy = true
@@ -48,24 +72,9 @@ return function(hub)
             assert(body and typeof(body.cf) == "CFrame", "Plane position unavailable")
             local ground = require(root.World.Ground)
             local origin = body.cf.Position
-            local target
-            if ground.IsWater(origin.X, origin.Z) then
-                target = Vector3.new(origin.X, ground.SeaLevel + 180, origin.Z)
-            else
-                -- Use the same procedural water query as the flight simulation.
-                for ring = 1, 24 do
-                    for step = 0, 31 do
-                        local angle = step * math.pi * 2 / 32
-                        local x, z = origin.X + math.cos(angle) * ring * 250, origin.Z + math.sin(angle) * ring * 250
-                        if ground.IsWater(x, z) then
-                            target = Vector3.new(x, ground.SeaLevel + 180, z)
-                            break
-                        end
-                    end
-                    if target then break end
-                end
-            end
-            assert(target, "No nearby water found")
+            local data = require(root.World.GroundData)
+            local target = findOcean(ground, origin, data.HALF)
+            assert(target, "No open ocean found")
             assert(hub.alive and pilot.Current() == flight and not flight.ended, "Flight has ended")
             local offset = target - origin
             -- Translate the simulator's centers of mass and previous poses together.
@@ -82,7 +91,7 @@ return function(hub)
                 piece.vel = Vector3.new(0, -500, 0)
                 piece.asleep, piece.still = false, 0
             end
-            crashStatus:Set("Water dive started — waiting for the game's crash reward")
+            crashStatus:Set("Ocean dive started — waiting for the game's crash reward")
         end)
         if not ok and hub.alive then
             crashStatus:Set("Crash: " .. tostring(err):gsub("^.-:%d+: ", ""))
@@ -90,7 +99,7 @@ return function(hub)
         task.delay(3, function() crashBusy = false end)
         return ok, err
     end
-    tab:CreateButton({name = "Crash plane into water", callback = crashIntoWater})
+    tab:CreateButton({name = "Crash plane into ocean", callback = crashIntoWater})
     crashStatus = tab:CreateText({text = "Crash: launch a plane, then press the button"})
     task.spawn(function()
         local remotes = game.ReplicatedStorage:WaitForChild("PlaneNGRemotes", 30)
@@ -298,7 +307,7 @@ return function(hub)
             or "Collectibles: waiting for the game"
         if message ~= lastStatus then lastStatus = message; status:Set(message) end
     end
-    hub.planeng = {config = cfg, nextPlane = nextPlane, readyRewards = readyRewards, crashIntoWater = crashIntoWater}
+    hub.planeng = {config = cfg, nextPlane = nextPlane, readyRewards = readyRewards, crashIntoWater = crashIntoWater, findOcean = findOcean}
     save()
     hub:Update()
     tab:Select()
