@@ -193,7 +193,7 @@ function Base.new(gameName)
     local function setBackground()
         local ok, err = pcall(function()
             assert(not filename:find("..", 1, true) and not filename:find(":") and filename:sub(1,1) ~= "/" and filename:sub(1,1) ~= "\\", "Use a workspace-relative image filename")
-            local image = assert(asset(filename), "Workspace image missing or custom assets unavailable")
+            local image = assert(asset(filename), "Could not load the image. Check the filename in your executor workspace.")
             if not background then
                 background = Instance.new("ImageLabel")
                 background.Name = "SaaseBackground"
@@ -328,7 +328,7 @@ function Base:SetupStuff()
     end})
     tab:CreateSlider({name = "Vehicle fly speed", range = {5, 300}, increment = 5,
         value = self.options.vehicleFlySpeed, suffix = " studs/s", callback = function(value) hub.options.vehicleFlySpeed = value end})
-    tab:CreateText({text = "Vehicle fly: sit in a vehicle. WASD moves; E / Space rises; Q / Ctrl descends."})
+    tab:CreateText({text = "Sit in a vehicle to fly.\nWASD: move | Space / E: up | Ctrl / Q: down"})
     tab:CreateToggle({name = "Noclip", value = false, callback = function(value)
         cfg.noclip = value
         if not value then restoreCollisions() end
@@ -350,7 +350,6 @@ function Base:SetupStuff()
             end
         else cfg.invisible = false; stopUnderground() end
     end})
-    tab:CreateText({text = "R6 underground animation from the 1988 script. Credits to ercy."})
     self:Connect(RunService.Stepped, function()
         local character = LocalPlayer.Character
         local humanoid = character and character:FindFirstChildOfClass("Humanoid")
