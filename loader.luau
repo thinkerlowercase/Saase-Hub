@@ -3,6 +3,7 @@ local root = "https://raw.githubusercontent.com/thinkerlowercase/Saase-Hub/main/
 local revision = game:GetService("HttpService"):GenerateGUID(false)
 local ui = loadstring(game:HttpGet(root .. "base.luau?v=" .. revision))()
 local games = {
+    [10778253508] = {module = "games/planeng.luau"}, -- PlaneNG
     [66654135] = {module = "games/mm2.luau"}, -- Murder Mystery 2
     [10778530294] = {module = "games/fpv.luau"},
 }
