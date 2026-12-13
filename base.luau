@@ -28,7 +28,35 @@ function Base.new(gameName)
     end)
     local Rayfield = loadstring(game:HttpGet("https://sirius.menu/gen2"))()
     self.window = Rayfield:CreateWindow({name = "Saase hub", subtitle = gameName,
-        icon = logo, sidebarLayout = true, theme = "default"})
+        icon = logo or "", showIcon = logo or "", showName = "Saase hub", sidebarLayout = true, theme = "default"})
+    -- Some executors return a custom-asset URI that never loads as an image.
+    -- Render the shared RGBA texture directly in that case.
+    task.delay(2, function()
+        if not self.alive or self.window.unloaded then return end
+        local icon = self.window.topbarIcon
+        if icon and icon.IsLoaded then return end
+        local ok, err = pcall(function()
+            local pixels = game:HttpGet(ROOT .. "assets/logo.rgba")
+            assert(#pixels == 96 * 140 * 4, "Invalid logo texture")
+            local image = game:GetService("AssetService"):CreateEditableImage({Size = Vector2.new(96, 140)})
+            assert(image, "Logo texture memory unavailable")
+            self.logoImage = image
+            image:WritePixelsBuffer(Vector2.zero, Vector2.new(96, 140), buffer.fromstring(pixels))
+            if not icon then
+                icon = Instance.new("ImageLabel")
+                icon.BackgroundTransparency = 1
+                icon.Size = UDim2.fromOffset(32, 32)
+                icon.Parent = self.window.topContainer
+                self.window.topbarIcon = icon
+            end
+            icon.ImageContent = Content.fromObject(image)
+            icon.ImageColor3 = Color3.new(1, 1, 1)
+            icon.ScaleType = Enum.ScaleType.Fit
+            icon.ImageTransparency = 0
+            icon.Visible = true
+        end)
+        if not ok then warn("Saase hub logo: " .. tostring(err)) end
+    end)
     self.gui = Instance.new("ScreenGui")
     self.gui.Name = "SaaseHubESP"
     self.gui.ResetOnSpawn = false
@@ -230,9 +258,11 @@ function Base:Destroy()
     self.alive = false
     for _, c in self.connections do c:Disconnect() end
     if self.gui then self.gui:Destroy() end
+    if self.logoImage then self.logoImage:Destroy() end
     if self.window and not self.window.unloaded then self.window:Unload() end
     if getgenv().SaaseHub == self then getgenv().SaaseHub = nil end
 end
 
 return Base
+
 
