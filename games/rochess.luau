@@ -21,6 +21,7 @@ return function(hub)
         pcall(function() writefile(path, HttpService:JSONEncode({autoplay = enabled})) end)
     end})
     local status = tab:CreateText({text = "Autoplay: off"})
+    local chance = tab:CreateText({text = "Estimated win chance: waiting for a game"})
     local function setStatus(message)
         -- A display failure must never terminate the autoplay worker.
         pcall(function() status:Set(message) end)
@@ -29,6 +30,35 @@ return function(hub)
     local lastSession, lastPly, retryAt
     local progress = {phase = "starting", moves = 0}
     hub.rochess = progress
+    local chanceSession, chanceKey
+    local function updateChance()
+        local session = app.session
+        local key = session and table.concat({tostring(session.version), tostring(session.over),
+            tostring(session.result), tostring(session.myColor)}, "|") or "none"
+        if chanceSession == session and chanceKey == key then return end
+        local message = "Estimated win chance: waiting for a game"
+        progress.winChance = nil
+        if session and not session.variant and (session.kind == "online" or session.kind == "bot")
+            and (session.myColor == 1 or session.myColor == -1) then
+            local result = session.result
+            if session.over and result == "1/2-1/2" then
+                message = "Game drawn"
+            elseif session.over and (result == "1-0" or result == "0-1") then
+                local won = (result == "1-0") == (session.myColor == 1)
+                progress.winChance = won and 100 or 0
+                message = won and "Win chance: 100% | You won" or "Win chance: 0% | You lost"
+            elseif not session.over then
+                -- evaluate() scores for the side to move; show the local player's side.
+                -- RoChess's own cpToWin converts centipawns to a rough percentage.
+                local cp = bot.evaluate(session.engine) * session.engine.side * session.myColor
+                local percent = bot.cpToWin(cp)
+                progress.winChance = percent
+                message = string.format("Estimated win chance: %.1f%% | Eval: %+.2f", percent, cp / 100)
+            end
+        end
+        local ok = pcall(function() chance:Set(message) end)
+        if ok then chanceSession, chanceKey = session, key end
+    end
     local cache, cacheOrder = {}, {}
     local profile = {depth = 4, time = 0.035, rating = 3000, noise = 0, blunder = 0}
     local function chooseMove(session, cancelled)
@@ -58,6 +88,7 @@ return function(hub)
             progress.phase = "checking"
             progress.tick = os.clock()
             local ok, err = pcall(function()
+                pcall(updateChance)
                 if not enabled then setStatus("Autoplay: off"); return end
                 local session = app.session
                 if not session or session.over or (session.kind ~= "online" and session.kind ~= "bot") then
