@@ -21,8 +21,14 @@ return function(hub)
         pcall(function() writefile(path, HttpService:JSONEncode({autoplay = enabled})) end)
     end})
     local status = tab:CreateText({text = "Autoplay: off"})
+    local function setStatus(message)
+        -- A display failure must never terminate the autoplay worker.
+        pcall(function() status:Set(message) end)
+    end
     tab:CreateText({text = "Standard chess: online and bot games. Supports castling, en passant and all promotions."})
     local lastSession, lastPly, retryAt
+    local progress = {phase = "starting", moves = 0}
+    hub.rochess = progress
     local cache, cacheOrder = {}, {}
     local profile = {depth = 4, time = 0.035, rating = 3000, noise = 0, blunder = 0}
     local function chooseMove(session, cancelled)
@@ -49,36 +55,52 @@ return function(hub)
     end
     task.spawn(function()
         while hub.alive do
+            progress.phase = "checking"
+            progress.tick = os.clock()
             local ok, err = pcall(function()
-                if not enabled then status:Set("Autoplay: off"); return end
+                if not enabled then setStatus("Autoplay: off"); return end
                 local session = app.session
                 if not session or session.over or (session.kind ~= "online" and session.kind ~= "bot") then
-                    status:Set("Autoplay: waiting for a game"); return
+                    setStatus("Autoplay: waiting for a game"); return
                 end
-                if session.variant then status:Set("Autoplay: choose standard chess"); return end
-                if not session:isMyTurn() then status:Set("Autoplay: opponent's turn"); return end
-                if session.viewPly ~= #session.ucis then status:Set("Autoplay: return to the live board"); return end
+                if session.variant then setStatus("Autoplay: choose standard chess"); return end
+                if not session:isMyTurn() then setStatus("Autoplay: opponent's turn"); return end
+                if session.viewPly ~= #session.ucis then setStatus("Autoplay: return to the live board"); return end
                 local ply, token = #session.ucis, generation
                 if lastSession == session and lastPly == ply and os.clock() < retryAt then return end
                 local function cancelled()
                     return not hub.alive or not enabled or generation ~= token or app.session ~= session
                         or session.over or #session.ucis ~= ply or not session:isMyTurn()
                 end
-                status:Set("Autoplay: thinking...")
+                setStatus("Autoplay: thinking...")
+                progress.phase = "searching"
                 local started = os.clock()
                 local uci, info = chooseMove(session, cancelled)
+                progress.phase = "validating"
                 local elapsed = math.floor((os.clock() - started) * 1000 + 0.5)
                 if cancelled() then return end
                 local move = uci and session.engine:moveFromUci(uci)
-                if not move then status:Set("Autoplay: no legal move"); return end
+                if not move then setStatus("Autoplay: no legal move"); return end
                 -- Resolve against the live position again after the yielding search.
                 local from, to = Engine.moveSquares64(move)
                 lastSession, lastPly, retryAt = session, ply, os.clock() + 3
-                local accepted = app.onBoardMove(from, to, Engine.movePromo(move), false)
-                status:Set(accepted and ("Autoplay: " .. uci .. " | " .. elapsed .. " ms" .. (info and info.depth and (" | depth " .. info.depth) or ""))
+                -- Game callbacks can change the calling thread's capabilities.
+                -- Keep that thread separate from the UI and autoplay worker.
+                local finished, submitted, accepted
+                task.spawn(function()
+                    submitted, accepted = pcall(app.onBoardMove, from, to, Engine.movePromo(move), false)
+                    finished = true
+                end)
+                while not finished and hub.alive do task.wait() end
+                if not hub.alive then return end
+                if not submitted then error(accepted) end
+                progress.phase = "submitted"
+                progress.moves += accepted and 1 or 0
+                progress.lastMove = uci
+                setStatus(accepted and ("Autoplay: " .. uci .. " | " .. elapsed .. " ms" .. (info and info.depth and (" | depth " .. info.depth) or ""))
                     or "Autoplay: move pending; retrying")
             end)
-            if not ok and hub.alive then status:Set("Autoplay: " .. tostring(err)) end
+            if not ok and hub.alive then progress.error = tostring(err); setStatus("Autoplay: " .. tostring(err)) end
             task.wait()
         end
     end)
