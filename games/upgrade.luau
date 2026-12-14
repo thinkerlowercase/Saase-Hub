@@ -167,6 +167,7 @@ return function(hub)
         return CameraCtl.lobby or World.isSafeZone(phys.x, phys.y, phys.z)
     end
     local safeGround, safeTp, safeEntity, nextRescue = nil, nil, nil, 0
+    local recovery
     local rescues = 0
     local function solid(id)
         local block = Blocks.get(id)
@@ -184,20 +185,63 @@ return function(hub)
         end
         return true
     end
-    local function updateVoid(now)
+    local function updateVoid(now, advance)
         local phys = Controller.phys
         local entity = Views.localId
         if not Controller.alive or safeTp ~= Controller.tpSeq or safeEntity ~= entity then
             safeGround = nil
+            recovery = nil
             safeTp, safeEntity = Controller.tpSeq, entity
         end
-        if not cfg.antiVoid or not Controller.alive then return end
+        if not cfg.antiVoid or not Controller.alive then recovery = nil; return end
+        if recovery then
+            if not advance then return end
+            if not supported(recovery.ground.X, recovery.ground.Y, recovery.ground.Z) then
+                recovery, safeGround = nil, nil
+                return
+            end
+            local ground = recovery.ground
+            local top = ground.Y + 0.6
+            local position = recovery.position
+            local goal
+            if recovery.phase == "up" then
+                goal = Vector3.new(position.X, top, position.Z)
+            elseif recovery.phase == "back" then
+                goal = Vector3.new(ground.X, top, ground.Z)
+            else
+                goal = ground + Vector3.new(0, 0.05, 0)
+            end
+            local delta = goal - position
+            -- One short instant move per outgoing game tick, rather than a large teleport.
+            if delta.Magnitude <= 0.65 then
+                position = goal
+                if recovery.phase == "up" then recovery.phase = "back"
+                elseif recovery.phase == "back" then recovery.phase = "land"
+                else
+                    recovery.settle += 1
+                    if recovery.settle >= 8 then
+                        recovery = nil
+                        nextRescue = now + 0.25
+                        rescues += 1
+                    end
+                end
+            else
+                position += delta.Unit * 0.65
+            end
+            if recovery then recovery.position = position end
+            phys.x, phys.y, phys.z = position.X, position.Y, position.Z
+            phys.mx, phys.my, phys.mz = 0, 0, 0
+            phys.fallDistance = 0
+            phys.onGround = false
+            Controller.teleported = true
+            return
+        end
         if phys.onGround and not phys.inLava and not phys.inWater and supported(phys.x, phys.y, phys.z) then
             safeGround = Vector3.new(phys.x, phys.y, phys.z)
             return
         end
         if not safeGround or now < nextRescue or phys.my >= 0
-            or phys.y > safeGround.Y - 4 then return end
+            or phys.y > safeGround.Y - 1.5 then return end
         -- A normal jump/drop onto a lower part of the map must remain possible.
         local floor = World.raycast(phys.x, phys.y + 0.1, phys.z, 0, -1, 0,
             math.max(1, phys.y - Config.VOID_Y + 1), solid)
@@ -207,13 +251,9 @@ return function(hub)
             return
         end
         if Controller.carts and Controller.carts.riding then Controller.carts.dismount(phys, false) end
-        phys.x, phys.y, phys.z = safeGround.X, safeGround.Y + 0.1, safeGround.Z
-        phys.mx, phys.my, phys.mz = 0, 0, 0
-        phys.fallDistance = 0
-        phys.onGround = false
-        Controller.teleported = true
-        nextRescue = now + 0.75
-        rescues += 1
+        recovery = {ground = safeGround, position = Vector3.new(phys.x, phys.y, phys.z),
+            phase = "up", settle = 0}
+        if advance then updateVoid(now, true) end
     end
     local healState, nextHeal = nil, 0
     local healItems = {"golden_head", "golden_apple", "god_apple"}
@@ -268,7 +308,7 @@ return function(hub)
     end
     local function active()
         return cfg.enabled and Controller.alive and not inLobby() and not Controller.inputLocked and not Controller.frozen
-            and not Controller.noClicks and not healState and not Controller.using and not Controller.holdingBlock()
+            and not Controller.noClicks and not recovery and not healState and not Controller.using and not Controller.holdingBlock()
     end
     local function rotation()
         rotationTarget = active() and cfg.rotate and choose() or nil
@@ -282,6 +322,13 @@ return function(hub)
         return yaw, pitch
     end
     local function packMove(seq, tp, x, y, z, mx, my, mz, yaw, pitch, fall, flags)
+        local recovering = recovery ~= nil
+        updateVoid(os.clock(), true)
+        if recovering or recovery then
+            local phys = Controller.phys
+            x, y, z = phys.x, phys.y, phys.z
+            mx, my, mz, fall = 0, 0, 0, 0
+        end
         local targetYaw, targetPitch = rotation()
         if targetYaw then yaw, pitch = targetYaw, targetPitch end
         return originalPackMove(seq, tp, x, y, z, mx, my, mz, yaw, pitch, fall, flags)
@@ -377,7 +424,7 @@ return function(hub)
         if now - lastStatus >= 0.25 then
             lastStatus = now
             voidStatus:Set(not cfg.antiVoid and "Anti-void: off" or
-                ("Anti-void: " .. (safeGround and "ready" or "waiting for safe ground") .. " | returns: " .. rescues))
+                ("Anti-void: " .. (recovery and "stepping back to the top" or (safeGround and "ready" or "waiting for safe ground")) .. " | returns: " .. rescues))
             healStatus:Set(not cfg.autoHeal and "Auto heal: off" or
                 (healState and ("Auto heal: using " .. healState.id) or "Auto heal: watching health / healing hotbar items"))
             status:Set(not cfg.enabled and "Kill aura: off" or
@@ -389,6 +436,7 @@ return function(hub)
     hub.cleanupStuff = function()
         save()
         finishHeal(true)
+        recovery = nil
         if CameraCtl.compute == computeCamera then CameraCtl.compute = originalCompute end
         if Net.packMove == packMove then Net.packMove = originalPackMove end
         if Views.tickView == tickView then Views.tickView = originalTickView end
@@ -396,8 +444,8 @@ return function(hub)
         if previousCleanup then previousCleanup() end
     end
     hub.upgrade = {config = cfg, metrics = metrics, choose = choose, save = save,
-        void = {update = updateVoid, state = function() return safeGround, rescues end,
-            reset = function() safeGround = nil end}}
+        void = {update = updateVoid, state = function() return safeGround, rescues, recovery end,
+            reset = function() safeGround, recovery = nil, nil end}}
     hub:Update()
     main:Select()
 end
