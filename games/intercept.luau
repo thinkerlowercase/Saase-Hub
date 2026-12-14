@@ -6,7 +6,7 @@ return function(ui)
     local config = require(RS:WaitForChild("Missiles"):WaitForChild("Ballistics")).Config
     local remotes = RS:WaitForChild("LauncherRemote")
     local confirm = require(RS:WaitForChild("AttackConfirm"))
-    local cfg = {rockets = true, missiles = true, drones = true, silos = false, overlap = true}
+    local cfg = {rockets = true, missiles = true, drones = true, silos = false, tight = true}
     local path = "Saase hub/" .. game.GameId .. ".intercept.json"
     pcall(function()
         local saved = Http:JSONDecode(readfile(path))
@@ -21,19 +21,79 @@ return function(ui)
     local function save() pcall(function() writefile(path, Http:JSONEncode(cfg)) end) end
     local placement = require(RS:WaitForChild("Placement"))
     local originalCheck = placement.check
-    local function overlapCheck(rect, center, buildings)
-        if ui.alive and cfg.overlap then
-            if not placement.inside(rect, center) then return false, "OUTSIDE YOUR BASE BORDER" end
-            return true
+    local candidate, lastSearch, lastItem = nil, 0, nil
+    local marker = Instance.new("Part")
+    marker.Name = "SaaseTightPlacement"
+    marker.Anchored = true
+    marker.CanCollide = false; marker.CanTouch = false; marker.CanQuery = false
+    marker.Transparency = 1
+    marker.Parent = workspace
+    local outline = Instance.new("SelectionBox")
+    outline.Adornee = marker; outline.Color3 = Color3.fromRGB(70, 235, 190)
+    outline.SurfaceTransparency = 1; outline.LineThickness = 0.1
+    outline.Visible = false; outline.Parent = marker
+    local function nearestSpot(rect, center, buildings)
+        if originalCheck(rect, center, buildings) then return table.clone(rect) end
+        local choices = {}
+        local function add(x, z)
+            local r = table.clone(rect); r.x = x; r.z = z
+            local dist = (x - rect.x)^2 + (z - rect.z)^2
+            if dist <= 96^2 then choices[#choices + 1] = {rect = r, distance = dist} end
         end
+        for _, building in ipairs(buildings) do
+            local b = placement.rectOf(building)
+            if b and not building:GetAttribute("Destroyed") then
+                for _, yaw in ipairs({rect.yaw, b.yaw}) do
+                    for _, angle in ipairs({yaw, yaw + math.pi / 2}) do
+                        local ax, az = math.cos(angle), -math.sin(angle)
+                        local function extent(r)
+                            local dx, dz = math.cos(r.yaw), -math.sin(r.yaw)
+                            return math.abs(ax*dx + az*dz)*r.w/2 + math.abs(-ax*dz + az*dx)*r.d/2
+                        end
+                        local separation = extent(rect) + extent(b) + placement.GAP + 0.15
+                        local projection = (rect.x-b.x)*ax + (rect.z-b.z)*az
+                        for _, sign in ipairs({-1, 1}) do
+                            local delta = sign*separation - projection
+                            add(rect.x+ax*delta, rect.z+az*delta)
+                        end
+                    end
+                end
+            end
+        end
+        -- Nearby corners and multiple blockers may require movement along two axes.
+        for radius = 4, 96, 4 do
+            for i = 0, 15 do
+                local a = i * math.pi / 8
+                add(rect.x + math.cos(a)*radius, rect.z + math.sin(a)*radius)
+            end
+        end
+        table.sort(choices, function(a,b) return a.distance < b.distance end)
+        for _, entry in ipairs(choices) do
+            if originalCheck(entry.rect, center, buildings) then return entry.rect end
+        end
+    end
+    local function tightCheck(rect, center, buildings)
+        local item = player:GetAttribute("Placing")
+        if ui.alive and cfg.tight and item then
+            if item ~= lastItem or os.clock() - lastSearch >= 0.15 then
+                lastSearch = os.clock(); lastItem = item
+                candidate = nearestSpot(rect, center, buildings)
+                if candidate then
+                    marker.Size = Vector3.new(candidate.w, 0.1, candidate.d)
+                    marker.CFrame = CFrame.new(candidate.x, 0.2, candidate.z) * CFrame.Angles(0, candidate.yaw, 0)
+                end
+                outline.Visible = candidate ~= nil
+            end
+        else candidate = nil; outline.Visible = false end
         return originalCheck(rect, center, buildings)
     end
-    local placementOk, placementError = pcall(function() placement.check = overlapCheck end)
+    local placementOk, placementError = pcall(function() placement.check = tightCheck end)
     if not placementOk then notify("Placement toggle unavailable: " .. tostring(placementError)) end
     local previousCleanup = ui.cleanupStuff
     ui.cleanupStuff = function()
         pickVersion += 1
-        if placement.check == overlapCheck then placement.check = originalCheck end
+        if placement.check == tightCheck then placement.check = originalCheck end
+        marker:Destroy()
         if previousCleanup then previousCleanup() end
     end
     table.insert(ui.connections, remotes.Strike.OnClientEvent:Connect(function(kind, message)
@@ -200,11 +260,34 @@ return function(ui)
         end})
     end
     placementTab:CreateSection({name = "Building"})
-    placementTab:CreateToggle({name = "Allow overlapping placement", value = cfg.overlap, callback = function(v)
-        cfg.overlap = v; save()
+    placementTab:CreateToggle({name = "Tight placement", value = cfg.tight, callback = function(v)
+        cfg.tight = v; candidate = nil; outline.Visible = false; lastSearch = 0; save()
         if v and not placementOk then notify("Client placement check could not be changed") end
     end})
+    local lastPlaced = 0
+    local function placeTight()
+        local item = player:GetAttribute("Placing")
+        if not cfg.tight or not item or not candidate or item ~= lastItem then
+            notify("Start placing a building and aim near another one first"); return
+        end
+        if os.clock() - lastPlaced < 0.5 then return end
+        local map = workspace:FindFirstChild("OilPlacementMap")
+        local buildings = map and map:FindFirstChild("PlacedDrills")
+        if not buildings or not originalCheck(candidate, placement.baseCenter(player), buildings:GetChildren()) then
+            candidate = nil; outline.Visible = false; notify("Spot changed; aim again"); return
+        end
+        lastPlaced = os.clock()
+        RS.OilGridRemote.Command:FireServer("PlaceItem", item, candidate.x, candidate.z, candidate.yaw)
+        candidate = nil; outline.Visible = false; lastSearch = 0
+    end
+    placementTab:CreateButton({name = "Place at tight spot (T)", callback = placeTight})
+    table.insert(ui.connections, game:GetService("UserInputService").InputBegan:Connect(function(input, processed)
+        if not processed and input.KeyCode == Enum.KeyCode.T and not game:GetService("UserInputService"):GetFocusedTextBox() then placeTight() end
+    end))
+    table.insert(ui.connections, player:GetAttributeChangedSignal("Placing"):Connect(function()
+        candidate = nil; outline.Visible = false; lastSearch = 0
+    end))
     save()
-    ui.intercept = {Ready = units, Fire = fire}
+    ui.intercept = {Ready = units, Fire = fire, NearestSpot = nearestSpot}
     tab:Select()
 end
