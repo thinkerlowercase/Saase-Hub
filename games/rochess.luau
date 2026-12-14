@@ -142,6 +142,37 @@ return function(hub)
         if ok then chanceSession, chanceKey = session, key end
     end
     local cache, cacheOrder = {}, {}
+    local function searchPosition(fen, moves, cancelled, budget)
+        local engine = bot.buildEngine(fen, moves)
+        if bot.onSearch then pcall(bot.onSearch, engine) end
+        if not fen or fen == Engine.START_FEN then
+            local book = bot.bookMove(moves, {rating = 3000})
+            if book and engine:moveFromUci(book) then return book, {book = true} end
+        end
+        local search = bot.Search.new(engine)
+        local started = os.clock()
+        search.cancelled = cancelled
+        search.slice = 0.006
+        search.sliceStart = started
+        search.deadline = started + budget
+        search.useQs = true
+        local best, score, completed = nil, nil, 0
+        for depth = 1, 64 do
+            if cancelled() or os.clock() >= search.deadline then break end
+            search.rootBest = 0
+            local value = search:negamax(depth, -32000, 32000, 0, false)
+            if search.stop or cancelled() then break end
+            if search.rootBest ~= 0 then
+                best, score, completed = search.rootBest, value, depth
+            end
+            if math.abs(value) >= 29800 then break end
+        end
+        -- An interrupted root search may have examined only some legal moves.
+        -- Keep the best move from the last fully completed depth instead.
+        best = best or engine:legalMoves()[1]
+        return best and engine:moveToUci(best), {score = score, depth = completed,
+            nodes = search.nodes, time = os.clock() - started}
+    end
     local function chooseMove(session, cancelled, budget)
         local meme, memeInfo = memeMove(session)
         if meme then return meme, memeInfo end
@@ -158,8 +189,7 @@ return function(hub)
         -- RoChess already ships an opening book. Its think() checks that before searching.
         -- Iterative deepening, quiescence, move ordering and the transposition
         -- table are supplied by RoChess. Yield so long searches stay cancellable.
-        local profile = {depth = 64, time = budget, rating = 3000, noise = 0, blunder = 0}
-        local uci, info = bot.think(fen, moves, profile, {cancelled = cancelled, slice = 0.006})
+        local uci, info = searchPosition(fen, moves, cancelled, budget)
         if not cancelled() and uci and session.engine:moveFromUci(uci) then
             if not cache[key] then table.insert(cacheOrder, key) end
             cache[key] = {uci = uci, depth = info and info.depth, score = info and info.score}
@@ -201,7 +231,7 @@ return function(hub)
                 -- Book/forced moves and early search exits still respect the
                 -- selected turn duration, without adding a second delay.
                 progress.phase = "waiting"
-                while os.clock() - started < budget do
+                while session.kind ~= "bot" and os.clock() - started < budget do
                     if cancelled() then return end
                     setStatus(string.format("Autoplay: move ready | %.1fs remaining", budget - (os.clock() - started)))
                     task.wait(0.1)
