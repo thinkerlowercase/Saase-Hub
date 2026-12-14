@@ -261,9 +261,9 @@ function Base:SetupStuff()
     self.stuffTab = tab
     self.options.walkSpeed = math.clamp(self.options.walkSpeed, 0, 200)
     self.options.vehicleFlySpeed = math.clamp(self.options.vehicleFlySpeed, 5, 300)
-    local cfg = {fly = false, noclip = false, speed = false, invisible = false}
+    local cfg = {fly = false, noclip = false, speed = false}
     local collisions, speeds = {}, {}
-    local flight, underground
+    local flight
     local function restoreCollisions()
         for part, value in collisions do if part.Parent then part.CanCollide = value end end
         table.clear(collisions)
@@ -281,45 +281,6 @@ function Base:SetupStuff()
             flight.part.AssemblyAngularVelocity = Vector3.zero
         end
         flight = nil
-    end
-    local function stopUnderground()
-        local state = underground
-        underground = nil
-        if not state then return end
-        if state.track then state.track:Stop(); state.track:Destroy() end
-        state.animation:Destroy()
-        if state.humanoid.Parent then state.humanoid.CameraOffset = state.offset end
-        local camera = workspace.CurrentCamera
-        if camera and camera.CameraSubject == state.root then
-            camera.CameraSubject = state.subject and state.subject.Parent and state.subject or state.humanoid
-        end
-        if state.root.Parent and state.humanoid.Health > 0 then
-            local look = camera and camera.CFrame.LookVector or state.root.CFrame.LookVector
-            local flat = Vector3.new(look.X, 0, look.Z)
-            if flat.Magnitude > 0.001 then state.root.CFrame = CFrame.lookAt(state.root.Position, state.root.Position + flat) end
-        end
-        for part, transparency in state.transparencies do
-            if part.Parent then part.Transparency = transparency end
-        end
-    end
-    local invisibleToggle
-    local function startUnderground()
-        local character = LocalPlayer.Character
-        local humanoid = character and character:FindFirstChildOfClass("Humanoid")
-        local root = character and character:FindFirstChild("HumanoidRootPart")
-        local camera = workspace.CurrentCamera
-        if not humanoid or not root or humanoid.Health <= 0 or not camera then return false, "Wait for your character to spawn" end
-        if not character:FindFirstChild("Torso") then return false, "Underground invisibility requires an R6 character" end
-        if humanoid.SeatPart then return false, "Leave your seat before enabling underground invisibility" end
-        local animation = Instance.new("Animation")
-        animation.AnimationId = "rbxassetid://215384594"
-        local ok, track = pcall(function() return humanoid:LoadAnimation(animation) end)
-        if not ok then animation:Destroy(); return false, tostring(track) end
-        track.Priority = Enum.AnimationPriority.Action4
-        underground = {character = character, humanoid = humanoid, root = root, animation = animation,
-            track = track, offset = humanoid.CameraOffset, subject = camera.CameraSubject, transparencies = {}, busy = false}
-        camera.CameraSubject = root
-        return true
     end
     tab:CreateSection({name = "Movement"})
     tab:CreateToggle({name = "Vehicle fly", value = false, callback = function(value)
@@ -339,17 +300,6 @@ function Base:SetupStuff()
     end})
     tab:CreateSlider({name = "Walkspeed value", range = {0, 200}, increment = 1,
         value = self.options.walkSpeed, suffix = " studs/s", callback = function(value) hub.options.walkSpeed = value end})
-    tab:CreateSection({name = "Underground"})
-    invisibleToggle = tab:CreateToggle({name = "Invisible (underground)", value = false, callback = function(value)
-        if value then
-            local ok, message = startUnderground()
-            cfg.invisible = ok
-            if not ok then
-                if invisibleToggle then invisibleToggle:Set(false, true) end
-                hub:Notify(message)
-            end
-        else cfg.invisible = false; stopUnderground() end
-    end})
     self:Connect(RunService.Stepped, function()
         local character = LocalPlayer.Character
         local humanoid = character and character:FindFirstChildOfClass("Humanoid")
@@ -380,8 +330,8 @@ function Base:SetupStuff()
         end
         local seat = humanoid.SeatPart
         local part = seat and seat.AssemblyRootPart
-        if flight and (not cfg.fly or underground or flight.part ~= part or not part or part.Anchored) then stopFlight() end
-        if cfg.fly and not underground and part and not part.Anchored and not flight then
+        if flight and (not cfg.fly or flight.part ~= part or not part or part.Anchored) then stopFlight() end
+        if cfg.fly and part and not part.Anchored and not flight then
             local velocity = Instance.new("BodyVelocity")
             velocity.Name = "SaaseVehicleFlyVelocity"
             velocity.MaxForce = Vector3.new(1e9, 1e9, 1e9)
@@ -410,42 +360,9 @@ function Base:SetupStuff()
             flight.gyro.CFrame = CFrame.lookAt(part.Position, part.Position + camera.CFrame.LookVector)
         end
     end)
-    -- Preserve the original Heartbeat / RenderStepped animation sequence.
-    self:Connect(RunService.Heartbeat, function()
-        local state = underground
-        if not state or state.busy then return end
-        if state.character ~= LocalPlayer.Character or not state.root.Parent or state.humanoid.Health <= 0 or state.humanoid.SeatPart then
-            cfg.invisible = false; stopUnderground(); invisibleToggle:Set(false, true); return
-        end
-        local camera = workspace.CurrentCamera
-        if not camera then return end
-        state.busy = true
-        local ok, err = pcall(function()
-            local _, yaw = camera.CFrame:ToOrientation()
-            state.root.CFrame = CFrame.new(state.root.Position) * CFrame.fromOrientation(0, yaw, 0) * CFrame.Angles(math.rad(90), 0, 0)
-            state.humanoid.CameraOffset = Vector3.new(0, 1.44, 0)
-            state.track:Play(); state.track:AdjustSpeed(0); state.track.TimePosition = 0.3
-            RunService.RenderStepped:Wait()
-            if underground ~= state or not hub.alive then return end
-            state.track:Stop()
-            local look = camera.CFrame.LookVector
-            local flat = Vector3.new(look.X, 0, look.Z)
-            if flat.Magnitude > 0.001 then state.root.CFrame = CFrame.lookAt(state.root.Position, state.root.Position + flat) end
-            for _, part in state.character:GetDescendants() do
-                if part:IsA("BasePart") and part.Transparency < 1 then
-                    if state.transparencies[part] == nil then state.transparencies[part] = part.Transparency end
-                    part.Transparency = 0.5
-                end
-            end
-        end)
-        state.busy = false
-        if not ok and underground == state then
-            cfg.invisible = false; stopUnderground(); invisibleToggle:Set(false, true); hub:Notify(tostring(err))
-        end
-    end)
     self.cleanupStuff = function()
-        cfg.fly, cfg.noclip, cfg.speed, cfg.invisible = false, false, false, false
-        stopUnderground(); stopFlight(); restoreCollisions(); restoreSpeeds()
+        cfg.fly, cfg.noclip, cfg.speed = false, false, false
+        stopFlight(); restoreCollisions(); restoreSpeeds()
     end
 end
 
