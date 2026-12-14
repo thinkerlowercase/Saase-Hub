@@ -64,7 +64,7 @@ return function(hub)
             lastStatus = now
             local gain = (player:GetAttribute("Strength") or baseline) - baseline
             local mode = not cfg.walkingXP and "off" or (player:GetAttribute("Benching") and "training" or "move near your barbell")
-            status:Set({text = string.format("Walking XP: %s | XP gained: %.2f", mode, gain)})
+            status:Set(string.format("Walking XP: %s | XP gained: %.2f", mode, gain))
         end
     end)
     local previousCleanup = hub.cleanupStuff
