@@ -38,6 +38,7 @@ return function(hub)
             generation += 1
             save()
         end})
+    tab:CreateText({text = "Thinking time is used for engine calculation. Higher values allow deeper search."})
     local status = tab:CreateText({text = "Autoplay: off"})
     local chance = tab:CreateText({text = "Estimated win chance: waiting for a game"})
     local function setStatus(message)
@@ -141,8 +142,7 @@ return function(hub)
         if ok then chanceSession, chanceKey = session, key end
     end
     local cache, cacheOrder = {}, {}
-    local profile = {depth = 4, time = 0.035, rating = 3000, noise = 0, blunder = 0}
-    local function chooseMove(session, cancelled)
+    local function chooseMove(session, cancelled, budget)
         local meme, memeInfo = memeMove(session)
         if meme then return meme, memeInfo end
         local legal = session.engine:legalMoves()
@@ -150,18 +150,19 @@ return function(hub)
         if #legal == 1 then return session.engine:moveToUci(legal[1]), {source = "forced"} end
         local fen, moves = session:searchArgs()
         -- Include the full history: identical boards can have different repetition draws.
-        local key = (fen or Engine.START_FEN) .. "|" .. table.concat(moves, " ")
+        local key = (fen or Engine.START_FEN) .. "|" .. table.concat(moves, " ") .. "|" .. tostring(budget)
         local cached = cache[key]
         if cached and session.engine:moveFromUci(cached.uci) then
-            return cached.uci, {source = "cached", depth = cached.depth}
+            return cached.uci, {source = "cached", depth = cached.depth, score = cached.score}
         end
         -- RoChess already ships an opening book. Its think() checks that before searching.
-        -- Search.checkTime yields across frames when slice is enabled. Keep this
-        -- short search synchronous; its deadline still limits computation.
-        local uci, info = bot.think(fen, moves, profile, {cancelled = cancelled, slice = false})
+        -- Iterative deepening, quiescence, move ordering and the transposition
+        -- table are supplied by RoChess. Yield so long searches stay cancellable.
+        local profile = {depth = 64, time = budget, rating = 3000, noise = 0, blunder = 0}
+        local uci, info = bot.think(fen, moves, profile, {cancelled = cancelled, slice = 0.006})
         if not cancelled() and uci and session.engine:moveFromUci(uci) then
             if not cache[key] then table.insert(cacheOrder, key) end
-            cache[key] = {uci = uci, depth = info and info.depth}
+            cache[key] = {uci = uci, depth = info and info.depth, score = info and info.score}
             if #cacheOrder > 256 then cache[table.remove(cacheOrder, 1)] = nil end
         end
         return uci, info
@@ -181,24 +182,30 @@ return function(hub)
                 if session.variant then setStatus("Autoplay: choose standard chess"); return end
                 if not session:isMyTurn() then setStatus("Autoplay: opponent's turn"); return end
                 if session.viewPly ~= #session.ucis then setStatus("Autoplay: return to the live board"); return end
-                local ply, token = #session.ucis, generation
+                local ply, token, version = #session.ucis, generation, session.version
                 if lastSession == session and lastPly == ply and os.clock() < retryAt then return end
                 local function cancelled()
                     return not hub.alive or not enabled or generation ~= token or app.session ~= session
                         or session.over or #session.ucis ~= ply or not session:isMyTurn()
+                        or session.version ~= version or session.viewPly ~= ply
                 end
-                progress.phase = "waiting"
-                local readyAt = os.clock() + moveDelay
-                while os.clock() < readyAt do
-                    if cancelled() then return end
-                    setStatus(string.format("Autoplay: thinking... %.1fs", math.max(0, readyAt - os.clock())))
-                    task.wait(0.1)
-                end
-                if cancelled() then return end
-                setStatus("Autoplay: thinking...")
+                local budget = moveDelay
+                setStatus("Autoplay: calculating (up to " .. budget .. "s)...")
                 progress.phase = "searching"
                 local started = os.clock()
-                local uci, info = chooseMove(session, cancelled)
+                local uci, info = chooseMove(session, cancelled, budget)
+                if cancelled() then return end
+                progress.searchSeconds = os.clock() - started
+                progress.depth = info and info.depth
+                progress.score = info and info.score
+                -- Book/forced moves and early search exits still respect the
+                -- selected turn duration, without adding a second delay.
+                progress.phase = "waiting"
+                while os.clock() - started < budget do
+                    if cancelled() then return end
+                    setStatus(string.format("Autoplay: move ready | %.1fs remaining", budget - (os.clock() - started)))
+                    task.wait(0.1)
+                end
                 progress.phase = "validating"
                 local elapsed = math.floor((os.clock() - started) * 1000 + 0.5)
                 if cancelled() then return end
