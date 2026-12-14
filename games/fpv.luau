@@ -3,7 +3,7 @@ return function(ui)
     local Players = game:GetService("Players")
     local tab = ui:CreateFunctionTab("Drone stuff", "crosshair")
     tab:CreateToggle({name = "Drone highlights", value = ui.options.drones,
-        callback = function(v) ui.options.drones = v end})
+        callback = function(v) ui.options.drones = v; ui:SaveConfig() end})
     ui.updateGame = function(self, seen)
         if not self.options.drones then return end
         local folder = workspace:FindFirstChild("RemoteDrones")

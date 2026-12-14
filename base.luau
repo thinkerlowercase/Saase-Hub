@@ -19,7 +19,8 @@ function Base.new(gameName)
             nameMode = "Display name", font = "Gotham", distance = 10000, antiAfk = false,
             backgroundFile = "logo.png", backgroundOpacity = 10, backgroundEnabled = true,
             droneFolderOpen = false, functionsExpanded = true, unlockFps = true,
-            walkSpeed = 16, vehicleFlySpeed = 60},
+            walkSpeed = 16, vehicleFlySpeed = 60, vehicleFly = false, noclip = false,
+            walkSpeedEnabled = false, itemColors = {}},
         started = os.clock()}, {__index = Base})
     env.SaaseHub = self
     self.configPath = "Saase hub/" .. tostring(game.GameId) .. ".json"
@@ -34,10 +35,6 @@ function Base.new(gameName)
         end
     end)
     if not loaded then warn("Saase hub config: " .. tostring(configError)) end
-    if self.options.backgroundFile == "rune.png" and not self.options.backgroundEnabled then
-        self.options.backgroundFile = "logo.png"
-        self.options.backgroundEnabled = true
-    end
     if not table.find({"Display name", "Username", "Both"}, self.options.nameMode) then self.options.nameMode = "Display name" end
     if not table.find({"Gotham", "Arial", "Code", "SourceSans", "RobotoMono", "Fantasy"}, self.options.font) then self.options.font = "Gotham" end
     self.options.distance = math.clamp(self.options.distance, 100, 20000)
@@ -54,6 +51,27 @@ function Base.new(gameName)
     local Rayfield = loadstring(game:HttpGet("https://sirius.menu/gen2"))()
     self.window = Rayfield:CreateWindow({name = "Saase hub", subtitle = gameName,
         icon = logo or "", showIcon = logo or "", showName = "Saase hub", sidebarLayout = true, theme = "default"})
+    -- Saase owns per-game settings; Rayfield's name-derived flags must not override them.
+    local createTab = self.window.CreateTab
+    self.window.CreateTab = function(window, options)
+        options = table.clone(options)
+        options.forgetState = true
+        local tab = createTab(window, options)
+        local createDropdown = tab.CreateDropdown
+        tab.CreateDropdown = function(owner, settings)
+            settings = table.clone(settings)
+            local callback = settings.callback
+            if callback and not (settings.multiSelect or settings.MultiSelect) then
+                settings.callback = function(value, ...)
+                    -- Gen2 returns an array even for single-selection dropdowns.
+                    if type(value) == "table" then value = value[1] end
+                    if value ~= nil then callback(value, ...) end
+                end
+            end
+            return createDropdown(owner, settings)
+        end
+        return tab
+    end
     if self.window.topbarIcon then self.window.topbarIcon.Size = UDim2.fromOffset(56, 56) end
     if self.window.collapsedIcon then
         self.window.collapsedIcon.Size = UDim2.fromOffset(32, 32)
@@ -126,6 +144,7 @@ function Base.new(gameName)
     self:Connect(self.functions.topbarItemInteract.MouseButton1Click, function()
         self.options.functionsExpanded = not self.options.functionsExpanded
         refreshFunctions()
+        self:SaveConfig()
     end)
     refreshFunctions()
     local tab = self.window:CreateTab({name = "Player ESP", icon = "users", customOrder = 30})
@@ -133,15 +152,16 @@ function Base.new(gameName)
     local function toggle(name, key)
         tab:CreateToggle({name = name, value = self.options[key], callback = function(v)
             self.options[key] = v
+            self:SaveConfig()
         end})
     end
     toggle("Player outlines", "players")
     toggle("Name ESP", "names")
     toggle("Inventory beneath name", "inventory")
     tab:CreateDropdown({name = "Name style", options = {"Display name", "Username", "Both"},
-        value = self.options.nameMode, callback = function(v) self.options.nameMode = v end})
+        value = self.options.nameMode, callback = function(v) self.options.nameMode = v; self:SaveConfig() end})
     tab:CreateSlider({name = "Maximum distance", range = {100, 20000}, increment = 100,
-        value = self.options.distance, suffix = " studs", callback = function(v) self.options.distance = v end})
+        value = self.options.distance, suffix = " studs", callback = function(v) self.options.distance = v; self:SaveConfig() end})
     self:SetupStuff()
     self.settings = self.window:CreateTab({name = "Settings", icon = "settings", customOrder = 40})
     local settings = self.settings
@@ -167,13 +187,13 @@ function Base.new(gameName)
         if not ok then self:Notify("Could not change FPS cap: " .. tostring(err)) end
     end
     settings:CreateToggle({name = "Unlock FPS", value = self.options.unlockFps,
-        callback = function(v) self.options.unlockFps = v; applyFps() end})
+        callback = function(v) self.options.unlockFps = v; self:SaveConfig(); applyFps() end})
     applyFps()
     settings:CreateDropdown({name = "ESP font", options = {"Gotham", "Arial", "Code", "SourceSans", "RobotoMono", "Fantasy"},
-        value = self.options.font, callback = function(v) self.options.font = v end})
+        value = self.options.font, callback = function(v) self.options.font = v; self:SaveConfig() end})
     settings:CreateSection({name = "Anti-AFK"})
     settings:CreateToggle({name = "Prevent idle kick", value = self.options.antiAfk,
-        callback = function(v) self.options.antiAfk = v end})
+        callback = function(v) self.options.antiAfk = v; self:SaveConfig() end})
     self:Connect(LocalPlayer.Idled, function()
         if not self.options.antiAfk then return end
         local ok, err = pcall(function()
@@ -215,20 +235,23 @@ function Base.new(gameName)
             background.ImageTransparency = 1 - opacity
             background.Visible = true
             self.options.backgroundEnabled = true
+            self:SaveConfig()
         end)
         if not ok then self:Notify(tostring(err)) end
     end
     settings:CreateInput({name = "Workspace image", value = filename, placeholder = "logo.png",
-        callback = function(v) filename = v; self.options.backgroundFile = v end})
+        callback = function(v) filename = v; self.options.backgroundFile = v; self:SaveConfig() end})
     settings:CreateButton({name = "Apply background", callback = setBackground})
     settings:CreateSlider({name = "Background opacity", range = {0, 100}, increment = 5, value = self.options.backgroundOpacity,
         suffix = "%", callback = function(v)
             opacity = v / 100
             self.options.backgroundOpacity = v
+            self:SaveConfig()
             if background then background.ImageTransparency = 1 - opacity end
         end})
     settings:CreateButton({name = "Remove background", callback = function()
         self.options.backgroundEnabled = false
+        self:SaveConfig()
         if background then background.Visible = false end
     end})
     if self.options.backgroundEnabled then setBackground() end
@@ -261,7 +284,7 @@ function Base:SetupStuff()
     self.stuffTab = tab
     self.options.walkSpeed = math.clamp(self.options.walkSpeed, 0, 200)
     self.options.vehicleFlySpeed = math.clamp(self.options.vehicleFlySpeed, 5, 300)
-    local cfg = {fly = false, noclip = false, speed = false}
+    local cfg = {fly = self.options.vehicleFly, noclip = self.options.noclip, speed = self.options.walkSpeedEnabled}
     local collisions, speeds = {}, {}
     local flight
     local function restoreCollisions()
@@ -283,23 +306,26 @@ function Base:SetupStuff()
         flight = nil
     end
     tab:CreateSection({name = "Movement"})
-    tab:CreateToggle({name = "Vehicle fly", value = false, callback = function(value)
+    tab:CreateToggle({name = "Vehicle fly", value = cfg.fly, callback = function(value)
         cfg.fly = value
+        hub.options.vehicleFly = value; hub:SaveConfig()
         if not value then stopFlight() end
     end})
     tab:CreateSlider({name = "Vehicle fly speed", range = {5, 300}, increment = 5,
-        value = self.options.vehicleFlySpeed, suffix = " studs/s", callback = function(value) hub.options.vehicleFlySpeed = value end})
+        value = self.options.vehicleFlySpeed, suffix = " studs/s", callback = function(value) hub.options.vehicleFlySpeed = value; hub:SaveConfig() end})
     tab:CreateText({text = "Sit in a vehicle to fly.\nWASD: move | Space / E: up | Ctrl / Q: down"})
-    tab:CreateToggle({name = "Noclip", value = false, callback = function(value)
+    tab:CreateToggle({name = "Noclip", value = cfg.noclip, callback = function(value)
         cfg.noclip = value
+        hub.options.noclip = value; hub:SaveConfig()
         if not value then restoreCollisions() end
     end})
-    tab:CreateToggle({name = "Walkspeed", value = false, callback = function(value)
+    tab:CreateToggle({name = "Walkspeed", value = cfg.speed, callback = function(value)
         cfg.speed = value
+        hub.options.walkSpeedEnabled = value; hub:SaveConfig()
         if not value then restoreSpeeds() end
     end})
     tab:CreateSlider({name = "Walkspeed value", range = {0, 200}, increment = 1,
-        value = self.options.walkSpeed, suffix = " studs/s", callback = function(value) hub.options.walkSpeed = value end})
+        value = self.options.walkSpeed, suffix = " studs/s", callback = function(value) hub.options.walkSpeed = value; hub:SaveConfig() end})
     self:Connect(RunService.Stepped, function()
         local character = LocalPlayer.Character
         local humanoid = character and character:FindFirstChildOfClass("Humanoid")
@@ -387,6 +413,7 @@ function Base:CreateFolder(tab, name, stateKey)
     header = tab:CreateButton({name = name, callback = function()
         folder.open = not folder.open
         hub.options[stateKey] = folder.open
+        hub:SaveConfig()
         folder:Refresh()
     end})
     function folder:Add(control)
@@ -443,11 +470,11 @@ function Base:Inventory(player)
         end
     end
     table.sort(names)
-    self.itemColors = self.itemColors or {}
+    self.itemColors = self.options.itemColors
     self.inventoryLabels = self.inventoryLabels or {}
     local plain, rich = {}, {}
     for _, name in names do
-        if not self.itemColors[name] then
+        if type(self.itemColors[name]) ~= "string" or not self.itemColors[name]:match("^%x%x%x%x%x%x$") then
             self.itemColors[name] = Color3.fromHSV(math.random(), 0.55 + math.random() * 0.3, 1):ToHex()
         end
         local label = (counts[name] > 1 and (tostring(counts[name]) .. "x ") or "") .. name

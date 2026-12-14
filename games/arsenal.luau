@@ -4,7 +4,7 @@ return function(hub)
     local RunService = game:GetService("RunService")
     local HttpService = game:GetService("HttpService")
     local player = Players.LocalPlayer
-    local cfg = {enabled = false, radius = 150, hitLocation = "Head", skins = false, hex = "FF0000", transparency = 0.35, neon = true, colorMode = "Custom hex", wireframe = false, wireScale = 0.5}
+    local cfg = {enabled = false, radius = 150, hitLocation = "Head", skins = false, hex = "FF0000", transparency = 0.35, neon = true, colorMode = "Custom hex", wireframe = false, wireScale = 0.5, disableEmotes = true}
     local path = "Saase hub/111958650.main.json"
     pcall(function()
         local saved = HttpService:JSONDecode(readfile(path))
@@ -19,8 +19,6 @@ return function(hub)
     if not cfg.hex:match("^%x%x%x%x%x%x$") then cfg.hex = "FF0000" end
     if cfg.colorMode ~= "Team color" then cfg.colorMode = "Custom hex" end
     if cfg.hitLocation ~= "Hip / body" then cfg.hitLocation = "Head" end
-    -- Always start aim disabled; attaching only happens when the user enables it.
-    cfg.enabled = false
     local function save()
         pcall(function() writefile(path, HttpService:JSONEncode(cfg)) end)
     end
@@ -164,7 +162,7 @@ return function(hub)
         attached = true; attachError = nil
         return true
     end
-    main:CreateToggle({name = "Silent aim", value = false, callback = function(value)
+    main:CreateToggle({name = "Silent aim", value = cfg.enabled, callback = function(value)
         cfg.enabled = value
         if value and not attach() then cfg.enabled = false; hub:Notify(attachError) end
         if not value then detach() end
@@ -174,6 +172,45 @@ return function(hub)
         suffix = " px", callback = function(value) cfg.radius = value; save() end})
     main:CreateDropdown({name = "Hit location", options = {"Head", "Hip / body"}, value = cfg.hitLocation,
         callback = function(value) cfg.hitLocation = value; target = nil; save() end})
+    local playerGui = player:WaitForChild("PlayerGui")
+    local emoteObjects, blockingEmotes = {}, false
+    local function isEmoteUI(object)
+        return object:IsA("GuiObject") and (
+            object.Name == "TauntMenu" and object.Parent and object.Parent.Name == "GUI"
+            or object.Name == "Taunt" and (object:FindFirstAncestor("MobileLayout") or object:FindFirstAncestor("Mobile")))
+    end
+    local function enforceEmoteUI(object)
+        if not blockingEmotes or not object.Parent then return end
+        object.Visible = false
+        object.Active = false
+        object.Selectable = false
+    end
+    local function trackEmoteUI(object)
+        if not isEmoteUI(object) then return end
+        if not emoteObjects[object] then
+            emoteObjects[object] = {Visible = object.Visible, Active = object.Active, Selectable = object.Selectable}
+            for _, property in {"Visible", "Active", "Selectable"} do
+                hub:Connect(object:GetPropertyChangedSignal(property), function() enforceEmoteUI(object) end)
+            end
+        end
+        enforceEmoteUI(object)
+    end
+    local function restoreEmoteUI()
+        blockingEmotes = false
+        for object, properties in emoteObjects do
+            if object.Parent then for key, value in properties do object[key] = value end end
+        end
+    end
+    local function applyEmoteSetting()
+        if not cfg.disableEmotes then restoreEmoteUI(); return end
+        blockingEmotes = true
+        for _, object in playerGui:GetDescendants() do trackEmoteUI(object) end
+    end
+    hub:Connect(playerGui.DescendantAdded, trackEmoteUI)
+    main:CreateToggle({name = "Disable emote menu", value = cfg.disableEmotes, callback = function(value)
+        cfg.disableEmotes = value; save(); applyEmoteSetting()
+    end})
+    applyEmoteSetting()
     main:CreateText({text = "Uses shared bullet and projectile firing paths. Projectile travel and special weapons need gameplay verification."})
     local circle = Instance.new("Frame")
     hub.gui.IgnoreGuiInset = true
@@ -344,7 +381,7 @@ return function(hub)
     skins:CreateText({text = "Local appearance only. Applies to newly equipped gun models and restores originals when disabled."})
     local previousCleanup = hub.cleanupStuff
     hub.cleanupStuff = function()
-        cfg.enabled = false; detach(); restore(); save()
+        save(); detach(); restore(); restoreEmoteUI()
         if wireImage then wireImage:Destroy(); wireImage = nil end
         if previousCleanup then previousCleanup() end
     end
@@ -369,5 +406,6 @@ return function(hub)
         refreshSkins = refreshSkins, attach = attach, detach = detach, enemy = enemy}
     hub:Update()
     refreshSkins()
+    if cfg.enabled and not attach() then hub:Notify(attachError) end
     main:Select()
 end
