@@ -13,7 +13,7 @@ return function(ui)
         for k, v in pairs(cfg) do if typeof(saved[k]) == typeof(v) then cfg[k] = saved[k] end end
     end)
     local target, picking, firing = nil, false, false
-    local tab = ui.functions
+    local tab = ui:CreateFunctionTab("Main", "crosshair")
     local function notify(s) ui:Notify(s) end
     local function folder()
         local map = workspace:FindFirstChild("OilPlacementMap")
