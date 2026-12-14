@@ -4,7 +4,7 @@ return function(hub)
     local RunService = game:GetService("RunService")
     local HttpService = game:GetService("HttpService")
     local player = Players.LocalPlayer
-    local cfg = {enabled = false, radius = 150, skins = false, hex = "FF0000", transparency = 0.35, neon = true, colorMode = "Custom hex"}
+    local cfg = {enabled = false, radius = 150, hitLocation = "Head", skins = false, hex = "FF0000", transparency = 0.35, neon = true, colorMode = "Custom hex", wireframe = false, wireScale = 0.5}
     local path = "Saase hub/111958650.main.json"
     pcall(function()
         local saved = HttpService:JSONDecode(readfile(path))
@@ -14,9 +14,11 @@ return function(hub)
     end)
     cfg.radius = math.clamp(cfg.radius, 25, 600)
     cfg.transparency = math.clamp(cfg.transparency, 0, 1)
+    cfg.wireScale = math.clamp(cfg.wireScale, 0.1, 2)
     cfg.hex = cfg.hex:gsub("^#", ""):upper()
     if not cfg.hex:match("^%x%x%x%x%x%x$") then cfg.hex = "FF0000" end
     if cfg.colorMode ~= "Team color" then cfg.colorMode = "Custom hex" end
+    if cfg.hitLocation ~= "Hip / body" then cfg.hitLocation = "Head" end
     -- Always start aim disabled; attaching only happens when the user enables it.
     cfg.enabled = false
     local function save()
@@ -73,7 +75,9 @@ return function(hub)
         params.FilterDescendantsInstances = {player.Character, camera}
         for _, p in Players:GetPlayers() do
             local char = enemy(p) and living(p)
-            local head = char and char:FindFirstChild("Head")
+            local head = char and (cfg.hitLocation == "Hip / body"
+                and (char:FindFirstChild("LowerTorso") or char:FindFirstChild("Torso") or char:FindFirstChild("HumanoidRootPart"))
+                or cfg.hitLocation == "Head" and char:FindFirstChild("Head"))
             if head then
                 local point, visible = camera:WorldToViewportPoint(head.Position)
                 local distance = (Vector2.new(point.X, point.Y) - camera.ViewportSize / 2).Magnitude
@@ -168,6 +172,8 @@ return function(hub)
     end})
     main:CreateSlider({name = "Target circle radius", range = {25, 600}, increment = 5, value = cfg.radius,
         suffix = " px", callback = function(value) cfg.radius = value; save() end})
+    main:CreateDropdown({name = "Hit location", options = {"Head", "Hip / body"}, value = cfg.hitLocation,
+        callback = function(value) cfg.hitLocation = value; target = nil; save() end})
     main:CreateText({text = "Uses shared bullet and projectile firing paths. Projectile travel and special weapons need gameplay verification."})
     local circle = Instance.new("Frame")
     hub.gui.IgnoreGuiInset = true
@@ -185,7 +191,65 @@ return function(hub)
     stroke.Parent = circle
     local skins = hub:CreateFunctionTab("Gun appearance", "paintbrush")
     local originals = {}
+    local wireTextures, wireImage, wireError = {}, nil, nil
+    local function clearWire()
+        for _, textures in wireTextures do
+            for _, texture in textures do texture:Destroy() end
+        end
+        table.clear(wireTextures)
+    end
+    local function wireContent()
+        if wireImage then return Content.fromObject(wireImage) end
+        if wireError then return nil end
+        local ok, err = pcall(function()
+            wireImage = game:GetService("AssetService"):CreateEditableImage({Size = Vector2.new(64, 64)})
+            assert(wireImage, "Image memory unavailable")
+            local pixels = buffer.create(64 * 64 * 4)
+            for y = 0, 63 do
+                for x = 0, 63 do
+                    local offset = (y * 64 + x) * 4
+                    local line = x < 2 or y < 2 or math.abs(x - y) < 2
+                    buffer.writeu8(pixels, offset, 255)
+                    buffer.writeu8(pixels, offset + 1, 255)
+                    buffer.writeu8(pixels, offset + 2, 255)
+                    buffer.writeu8(pixels, offset + 3, line and 255 or 0)
+                end
+            end
+            wireImage:WritePixelsBuffer(Vector2.zero, Vector2.new(64, 64), pixels)
+        end)
+        if not ok then
+            if wireImage then wireImage:Destroy(); wireImage = nil end
+            wireError = tostring(err)
+            hub:Notify("Wireframe texture unavailable: " .. wireError)
+            return nil
+        end
+        return Content.fromObject(wireImage)
+    end
+    local function updateWire(part, color)
+        local content = wireContent()
+        if not content then return end
+        local textures = wireTextures[part]
+        if not textures then
+            textures = {}
+            wireTextures[part] = textures
+            for _, face in Enum.NormalId:GetEnumItems() do
+                local texture = Instance.new("Texture")
+                texture.Name = "SaaseWireframe"
+                texture.Face = face
+                texture.ColorMapContent = content
+                texture.Parent = part
+                table.insert(textures, texture)
+            end
+        end
+        for _, texture in textures do
+            texture.Color3 = color
+            texture.Transparency = cfg.transparency
+            texture.StudsPerTileU = cfg.wireScale
+            texture.StudsPerTileV = cfg.wireScale
+        end
+    end
     local function restore()
+        clearWire()
         for object, properties in originals do
             pcall(function() for key, value in properties do object[key] = value end end)
         end
@@ -209,11 +273,13 @@ return function(hub)
                 local original = originals[object]
                 local transparency = original and original.Transparency or object.Transparency
                 if transparency < 1 then
-                    remember(object, "Color", cfg.colorMode == "Team color" and player.TeamColor.Color or Color3.fromHex(cfg.hex))
+                    local color = cfg.colorMode == "Team color" and player.TeamColor.Color or Color3.fromHex(cfg.hex)
+                    remember(object, "Color", cfg.wireframe and color:Lerp(Color3.new(), 0.9) or color)
                     remember(object, "Material", cfg.neon and Enum.Material.Neon or Enum.Material.SmoothPlastic)
                     remember(object, "Transparency", cfg.transparency)
                     if object:IsA("MeshPart") then remember(object, "TextureID", "") end
                     for _, texture in object:GetDescendants() do
+                        if texture.Name == "SaaseWireframe" and wireTextures[object] and table.find(wireTextures[object], texture) then continue end
                         if texture:IsA("SpecialMesh") then
                             remember(texture, "TextureId", "")
                             remember(texture, "VertexColor", Vector3.new(1, 1, 1))
@@ -224,12 +290,20 @@ return function(hub)
                             remember(texture, "Parent", nil)
                         end
                     end
+                    if cfg.wireframe then updateWire(object, color) end
                 end
             end
         end
     end
     local function refreshSkins()
         if not cfg.skins then restore(); return end
+        if not cfg.wireframe then clearWire() end
+        for part, textures in wireTextures do
+            if not part:IsDescendantOf(workspace) then
+                for _, texture in textures do texture:Destroy() end
+                wireTextures[part] = nil
+            end
+        end
         for object in originals do if not object.Parent and not object:IsA("SurfaceAppearance") then originals[object] = nil end end
         local camera = workspace.CurrentCamera
         skinModel(camera and camera:FindFirstChild("Arms"))
@@ -246,6 +320,11 @@ return function(hub)
     skins:CreateToggle({name = "Neon material", value = cfg.neon, callback = function(value)
         cfg.neon = value; refreshSkins(); save()
     end})
+    skins:CreateToggle({name = "Wireframe grid texture", value = cfg.wireframe, callback = function(value)
+        cfg.wireframe = value; refreshSkins(); save()
+    end})
+    skins:CreateSlider({name = "Wireframe grid size", range = {0.1, 2}, increment = 0.1, value = cfg.wireScale,
+        suffix = " studs", callback = function(value) cfg.wireScale = value; refreshSkins(); save() end})
     skins:CreateDropdown({name = "Gun color mode", options = {"Custom hex", "Team color"}, value = cfg.colorMode,
         callback = function(value) cfg.colorMode = value; refreshSkins(); save() end})
     skins:CreateColorPicker({name = "Gun color", color = Color3.fromHex(cfg.hex), callback = function(value)
@@ -261,13 +340,14 @@ return function(hub)
             cfg.transparency = value / 100; refreshSkins(); save()
         end})
     skins:CreateButton({name = "Transparent red neon preset", callback = function()
-        cfg.skins = true; cfg.neon = true; cfg.hex = "FF0000"; cfg.transparency = 0.35; cfg.colorMode = "Custom hex"
+        cfg.skins = true; cfg.neon = true; cfg.hex = "FF0000"; cfg.transparency = 0.35; cfg.colorMode = "Custom hex"; cfg.wireframe = false
         refreshSkins(); save(); hub:Notify("Applied #FF0000 neon at 35% transparency")
     end})
     skins:CreateText({text = "Local appearance only. Applies to newly equipped gun models and restores originals when disabled."})
     local previousCleanup = hub.cleanupStuff
     hub.cleanupStuff = function()
         cfg.enabled = false; detach(); restore(); save()
+        if wireImage then wireImage:Destroy(); wireImage = nil end
         if previousCleanup then previousCleanup() end
     end
     local elapsed = 0
