@@ -191,7 +191,7 @@ return function(hub)
     stroke.Parent = circle
     local skins = hub:CreateFunctionTab("Gun appearance", "paintbrush")
     local originals = {}
-    local wireTextures, wireImage, wireError = {}, nil, nil
+    local wireTextures, wireImage, wireError, logoLoading = {}, nil, nil, false
     local function clearWire()
         for _, textures in wireTextures do
             for _, texture in textures do texture:Destroy() end
@@ -199,28 +199,26 @@ return function(hub)
         table.clear(wireTextures)
     end
     local function wireContent()
+        if hub.logoImage then return Content.fromObject(hub.logoImage) end
         if wireImage then return Content.fromObject(wireImage) end
-        if wireError then return nil end
+        if wireError or logoLoading then return nil end
+        logoLoading = true
         local ok, err = pcall(function()
-            wireImage = game:GetService("AssetService"):CreateEditableImage({Size = Vector2.new(64, 64)})
+            local pixels = game:HttpGet("https://raw.githubusercontent.com/thinkerlowercase/Saase-Hub/main/assets/logo.rgba")
+            assert(#pixels == 96 * 140 * 4, "Invalid Saase logo texture")
+            wireImage = game:GetService("AssetService"):CreateEditableImage({Size = Vector2.new(96, 140)})
             assert(wireImage, "Image memory unavailable")
-            local pixels = buffer.create(64 * 64 * 4)
-            for y = 0, 63 do
-                for x = 0, 63 do
-                    local offset = (y * 64 + x) * 4
-                    local line = x < 2 or y < 2 or math.abs(x - y) < 2
-                    buffer.writeu8(pixels, offset, 255)
-                    buffer.writeu8(pixels, offset + 1, 255)
-                    buffer.writeu8(pixels, offset + 2, 255)
-                    buffer.writeu8(pixels, offset + 3, line and 255 or 0)
-                end
-            end
-            wireImage:WritePixelsBuffer(Vector2.zero, Vector2.new(64, 64), pixels)
+            wireImage:WritePixelsBuffer(Vector2.zero, Vector2.new(96, 140), buffer.fromstring(pixels))
         end)
+        logoLoading = false
+        if not hub.alive then
+            if wireImage then wireImage:Destroy(); wireImage = nil end
+            return nil
+        end
         if not ok then
             if wireImage then wireImage:Destroy(); wireImage = nil end
             wireError = tostring(err)
-            hub:Notify("Wireframe texture unavailable: " .. wireError)
+            hub:Notify("Saase grid unavailable: " .. wireError)
             return nil
         end
         return Content.fromObject(wireImage)
@@ -234,7 +232,7 @@ return function(hub)
             wireTextures[part] = textures
             for _, face in Enum.NormalId:GetEnumItems() do
                 local texture = Instance.new("Texture")
-                texture.Name = "SaaseWireframe"
+                texture.Name = "SaaseGrid"
                 texture.Face = face
                 texture.ColorMapContent = content
                 texture.Parent = part
@@ -245,7 +243,7 @@ return function(hub)
             texture.Color3 = color
             texture.Transparency = cfg.transparency
             texture.StudsPerTileU = cfg.wireScale
-            texture.StudsPerTileV = cfg.wireScale
+            texture.StudsPerTileV = cfg.wireScale * 140 / 96
         end
     end
     local function restore()
@@ -279,7 +277,7 @@ return function(hub)
                     remember(object, "Transparency", cfg.transparency)
                     if object:IsA("MeshPart") then remember(object, "TextureID", "") end
                     for _, texture in object:GetDescendants() do
-                        if texture.Name == "SaaseWireframe" and wireTextures[object] and table.find(wireTextures[object], texture) then continue end
+                        if texture.Name == "SaaseGrid" and wireTextures[object] and table.find(wireTextures[object], texture) then continue end
                         if texture:IsA("SpecialMesh") then
                             remember(texture, "TextureId", "")
                             remember(texture, "VertexColor", Vector3.new(1, 1, 1))
@@ -320,10 +318,10 @@ return function(hub)
     skins:CreateToggle({name = "Neon material", value = cfg.neon, callback = function(value)
         cfg.neon = value; refreshSkins(); save()
     end})
-    skins:CreateToggle({name = "Wireframe grid texture", value = cfg.wireframe, callback = function(value)
+    skins:CreateToggle({name = "Saase grid", value = cfg.wireframe, callback = function(value)
         cfg.wireframe = value; refreshSkins(); save()
     end})
-    skins:CreateSlider({name = "Wireframe grid size", range = {0.1, 2}, increment = 0.1, value = cfg.wireScale,
+    skins:CreateSlider({name = "Saase grid size", range = {0.1, 2}, increment = 0.1, value = cfg.wireScale,
         suffix = " studs", callback = function(value) cfg.wireScale = value; refreshSkins(); save() end})
     skins:CreateDropdown({name = "Gun color mode", options = {"Custom hex", "Team color"}, value = cfg.colorMode,
         callback = function(value) cfg.colorMode = value; refreshSkins(); save() end})
