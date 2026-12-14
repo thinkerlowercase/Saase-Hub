@@ -6,7 +6,7 @@ return function(ui)
     local config = require(RS:WaitForChild("Missiles"):WaitForChild("Ballistics")).Config
     local remotes = RS:WaitForChild("LauncherRemote")
     local confirm = require(RS:WaitForChild("AttackConfirm"))
-    local cfg = {rockets = true, missiles = true, drones = true, silos = false}
+    local cfg = {rockets = true, missiles = true, drones = true, silos = false, overlap = true}
     local path = "Saase hub/" .. game.GameId .. ".intercept.json"
     pcall(function()
         local saved = Http:JSONDecode(readfile(path))
@@ -15,7 +15,27 @@ return function(ui)
     local target, picking, firing = nil, false, false
     local pickVersion = 0
     local tab = ui:CreateFunctionTab("Main", "crosshair")
+    local weaponsTab = ui:CreateFunctionTab("Weapons", "rocket")
+    local placementTab = ui:CreateFunctionTab("Placement", "blocks")
     local function notify(s) ui:Notify(s) end
+    local function save() pcall(function() writefile(path, Http:JSONEncode(cfg)) end) end
+    local placement = require(RS:WaitForChild("Placement"))
+    local originalCheck = placement.check
+    local function overlapCheck(rect, center, buildings)
+        if ui.alive and cfg.overlap then
+            if not placement.inside(rect, center) then return false, "OUTSIDE YOUR BASE BORDER" end
+            return true
+        end
+        return originalCheck(rect, center, buildings)
+    end
+    local placementOk, placementError = pcall(function() placement.check = overlapCheck end)
+    if not placementOk then notify("Placement toggle unavailable: " .. tostring(placementError)) end
+    local previousCleanup = ui.cleanupStuff
+    ui.cleanupStuff = function()
+        pickVersion += 1
+        if placement.check == overlapCheck then placement.check = originalCheck end
+        if previousCleanup then previousCleanup() end
+    end
     table.insert(ui.connections, remotes.Strike.OnClientEvent:Connect(function(kind, message)
         if ui.alive and kind == "Notice" then notify(tostring(message)) end
     end))
@@ -132,6 +152,7 @@ return function(ui)
                 options = {{text = "Launch", callback = launch}, {text = "Cancel", callback = function() firing = false end}}})
         else task.spawn(launch) end
     end
+    tab:CreateSection({name = "Target"})
     tab:CreateButton({name = "Select shared target", callback = function()
         if picking then notify("Target selection is open. Finish it or use Cancel target selection."); return end
         if firing then notify("Wait for the current salvo"); return end
@@ -165,17 +186,25 @@ return function(ui)
         pickVersion += 1; picking = false
         notify("Selection cancelled. Close the game's planner with Escape if it is still open.")
     end})
-    tab:CreateButton({name = "Fire all ready weapons at target", callback = fire})
-    tab:CreateButton({name = "Check ready weapons", callback = function() notify(tostring(#units()) .. " weapons ready") end})
     tab:CreateButton({name = "Clear shared target", callback = function() target = nil; notify("Shared target cleared") end})
-    for _, entry in ipairs({{"rockets", "Include rocket launchers"}, {"missiles", "Include missile launchers"},
-        {"drones", "Include drone pads and racks"}, {"silos", "Include missile silos"}}) do
+    tab:CreateSection({name = "Salvo"})
+    tab:CreateButton({name = "Fire all ready weapons", callback = fire})
+    tab:CreateButton({name = "Check ready weapons", callback = function() notify(tostring(#units()) .. " weapons ready") end})
+    weaponsTab:CreateSection({name = "Include in salvo"})
+    for _, entry in ipairs({{"rockets", "Rocket launchers"}, {"missiles", "Missile launchers"},
+        {"drones", "Drone pads and racks"}, {"silos", "Missile silos"}}) do
         local key = entry[1]
-        tab:CreateToggle({name = entry[2], value = cfg[key], callback = function(v)
+        weaponsTab:CreateToggle({name = entry[2], value = cfg[key], callback = function(v)
             cfg[key] = v
-            pcall(function() writefile(path, Http:JSONEncode(cfg)) end)
+            save()
         end})
     end
+    placementTab:CreateSection({name = "Building"})
+    placementTab:CreateToggle({name = "Allow overlapping placement", value = cfg.overlap, callback = function(v)
+        cfg.overlap = v; save()
+        if v and not placementOk then notify("Client placement check could not be changed") end
+    end})
+    save()
     ui.intercept = {Ready = units, Fire = fire}
     tab:Select()
 end
