@@ -6,9 +6,21 @@ return function(hub)
     local Engine = require(game.ReplicatedStorage.Chess.Engine)
     local path = "Saase hub/" .. tostring(game.GameId) .. ".rochess.json"
     local enabled = false
+    local moveDelay = 1
+    local memes = {bongcloud = false, mega = false}
     pcall(function()
-        enabled = HttpService:JSONDecode(readfile(path)).autoplay == true
+        local saved = HttpService:JSONDecode(readfile(path))
+        enabled = saved.autoplay == true
+        memes.bongcloud = saved.bongcloud == true
+        memes.mega = saved.mega == true
+        if type(saved.moveDelay) == "number" and saved.moveDelay == saved.moveDelay then
+            moveDelay = math.clamp(math.floor(saved.moveDelay + 0.5), 1, 10)
+        end
     end)
+    local function save()
+        pcall(function() writefile(path, HttpService:JSONEncode({autoplay = enabled,
+            bongcloud = memes.bongcloud, mega = memes.mega, moveDelay = moveDelay})) end)
+    end
     local tab = hub:CreateFunctionTab("Main", "crown")
     local index = table.find(hub.functionChildren, tab)
     if index then table.remove(hub.functionChildren, index) end
@@ -18,8 +30,14 @@ return function(hub)
     tab:CreateToggle({name = "Autoplay", value = enabled, callback = function(value)
         enabled = value
         generation += 1
-        pcall(function() writefile(path, HttpService:JSONEncode({autoplay = enabled})) end)
+        save()
     end})
+    tab:CreateSlider({name = "Thinking time (seconds)", range = {1, 10}, increment = 1,
+        value = moveDelay, callback = function(value)
+            moveDelay = math.clamp(math.floor(value + 0.5), 1, 10)
+            generation += 1
+            save()
+        end})
     local status = tab:CreateText({text = "Autoplay: off"})
     local chance = tab:CreateText({text = "Estimated win chance: waiting for a game"})
     local function setStatus(message)
@@ -30,6 +48,69 @@ return function(hub)
     local lastSession, lastPly, retryAt
     local progress = {phase = "starting", moves = 0}
     hub.rochess = progress
+    local memeTab = hub:CreateFunctionTab("Meme", "smile")
+    for _, entry in {{"Bongcloud", "bongcloud"}, {"Mega Bongcloud", "mega"}} do
+        local key = entry[2]
+        memeTab:CreateToggle({name = entry[1], value = memes[key], callback = function(value)
+            memes[key] = value
+            save()
+        end})
+    end
+    memeTab:CreateText({text = "Uses Autoplay. Changes apply next round. Mega takes priority if both are on."})
+    local memeStatus = memeTab:CreateText({text = "Meme: waiting for next round"})
+    local lines = {
+        bongcloud = {"e2e4", "e1e2"},
+        mega = {"f2f3", "c2c3", "e1f2", "f2e3", "e3d3", "d3c2", "d1e1", "c2d1"},
+    }
+    local roundKey, round
+    local function identify(session)
+        return session and (session.kind == "online" and session.id or session)
+    end
+    -- Loading or changing settings during an existing game must not inject an opening.
+    if app.session and not app.session.over then
+        roundKey = identify(app.session)
+        round = {message = "Meme: changes apply next round"}
+    end
+    local function observeRound(session)
+        if not session or session.over or (session.kind ~= "online" and session.kind ~= "bot") then return end
+        local key = identify(session)
+        if key ~= roundKey then
+            roundKey = key
+            local mode = memes.mega and "mega" or (memes.bongcloud and "bongcloud" or nil)
+            if session.variant or #session.ucis ~= 0 or (session.startFen and session.startFen ~= Engine.START_FEN) then mode = nil end
+            round = {mode = mode, message = mode and ("Meme: " .. (mode == "mega" and "Mega Bongcloud" or "Bongcloud")) or "Meme: off this round"}
+        end
+        if round then pcall(function() memeStatus:Set(round.message) end) end
+    end
+    local function memeMove(session)
+        if not round or not round.mode then return nil end
+        local line = lines[round.mode]
+        local function orient(uci)
+            if session.myColor == -1 then
+                return (uci:gsub("%d", function(rank) return tostring(9 - tonumber(rank)) end))
+            end
+            return uci
+        end
+        local ownMoves = 0
+        for ply = session.myColor == 1 and 1 or 2, #session.ucis, 2 do
+            ownMoves += 1
+            if ownMoves <= #line and session.ucis[ply] ~= orient(line[ownMoves]) then
+                round.mode = nil; round.message = "Meme: opening interrupted; normal autoplay"
+                return nil
+            end
+        end
+        local nextUci = line[ownMoves + 1]
+        if not nextUci then
+            round.mode = nil; round.message = "Meme: opening complete; normal autoplay"
+            return nil
+        end
+        nextUci = orient(nextUci)
+        if not session.engine:moveFromUci(nextUci) then
+            round.mode = nil; round.message = "Meme: move blocked; normal autoplay"
+            return nil
+        end
+        return nextUci, {source = "meme"}
+    end
     local chanceSession, chanceKey
     local function updateChance()
         local session = app.session
@@ -62,6 +143,8 @@ return function(hub)
     local cache, cacheOrder = {}, {}
     local profile = {depth = 4, time = 0.035, rating = 3000, noise = 0, blunder = 0}
     local function chooseMove(session, cancelled)
+        local meme, memeInfo = memeMove(session)
+        if meme then return meme, memeInfo end
         local legal = session.engine:legalMoves()
         if #legal == 0 then return nil end
         if #legal == 1 then return session.engine:moveToUci(legal[1]), {source = "forced"} end
@@ -89,6 +172,7 @@ return function(hub)
             progress.tick = os.clock()
             local ok, err = pcall(function()
                 pcall(updateChance)
+                observeRound(app.session)
                 if not enabled then setStatus("Autoplay: off"); return end
                 local session = app.session
                 if not session or session.over or (session.kind ~= "online" and session.kind ~= "bot") then
@@ -103,6 +187,14 @@ return function(hub)
                     return not hub.alive or not enabled or generation ~= token or app.session ~= session
                         or session.over or #session.ucis ~= ply or not session:isMyTurn()
                 end
+                progress.phase = "waiting"
+                local readyAt = os.clock() + moveDelay
+                while os.clock() < readyAt do
+                    if cancelled() then return end
+                    setStatus(string.format("Autoplay: thinking... %.1fs", math.max(0, readyAt - os.clock())))
+                    task.wait(0.1)
+                end
+                if cancelled() then return end
                 setStatus("Autoplay: thinking...")
                 progress.phase = "searching"
                 local started = os.clock()
