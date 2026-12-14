@@ -234,7 +234,7 @@ local function setupMain(hub, state)
         end
     end
     local function tryGrab()
-        if grabbing or not cfg.autoGrab or not state.active() or os.clock() < nextGrab or gunOwned() then return end
+        if grabbing or hub.mm2.flinging or not cfg.autoGrab or not state.active() or os.clock() < nextGrab or gunOwned() then return end
         local root = aliveRoot()
         if not root or root.Anchored or state.role(player) ~= "Innocent" then return end
         local drop, part
@@ -253,7 +253,7 @@ local function setupMain(hub, state)
             local ok,err = pcall(function()
                 touch(root,part)
                 task.wait(.3)
-                if not hub.alive or not cfg.autoGrab or not state.active() or gunOwned()
+                if not hub.alive or hub.mm2.flinging or not cfg.autoGrab or not state.active() or gunOwned()
                     or aliveRoot() ~= root or not drop:IsDescendantOf(workspace) or not part.Parent then return end
                 returnRoot,returnFrame = root,root.CFrame
                 root.CFrame = CFrame.new(part.Position+Vector3.new(0,1.5,0))*root.CFrame.Rotation
@@ -301,6 +301,101 @@ end
 
 -- Murder Mystery 2 | Universe ID: 66654135 | Place ID: 142823291
 -- Shared UI is created by loader.luau and passed into this module.
+local function setupFling(hub, state)
+    local Players = game:GetService("Players")
+    local RunService = game:GetService("RunService")
+    local player = Players.LocalPlayer
+    local tab = hub:CreateFunctionTab("Fling", "laugh")
+    if tab.topbarItemIcon then
+        local icon = tab.topbarItemIcon
+        icon.Image = ""
+        local emoji = Instance.new("TextLabel")
+        emoji.Name = "LaughingEmoji"
+        emoji.BackgroundTransparency = 1
+        emoji.Size = UDim2.fromScale(1, 1)
+        emoji.Text = "😂"
+        emoji.TextScaled = true
+        emoji.ZIndex = icon.ZIndex + 1
+        emoji.Parent = icon
+    end
+    local session
+    local function restore()
+        local current = session
+        session = nil
+        hub.mm2.flinging = false
+        if not current then return end
+        for part, value in current.collisions do
+            if part.Parent then part.CanCollide = value end
+        end
+        if current.humanoid.Parent then current.humanoid.AutoRotate = current.autoRotate end
+        if player.Character == current.character and current.root.Parent then
+            current.root.AssemblyLinearVelocity = Vector3.zero
+            current.root.AssemblyAngularVelocity = Vector3.zero
+            if current.humanoid.Health > 0 then current.root.CFrame = current.origin end
+        end
+    end
+    local function fling(role)
+        if session then hub:Notify("A fling is already in progress"); return end
+        if not state.active() then hub:Notify("Wait for a round to start"); return end
+        local character = player.Character
+        local root = character and character:FindFirstChild("HumanoidRootPart")
+        local humanoid = character and character:FindFirstChildOfClass("Humanoid")
+        if not root or root.Anchored or not humanoid or humanoid.Health <= 0 or player:GetAttribute("Alive") ~= true then
+            hub:Notify("Your character must be alive and able to move"); return
+        end
+        if humanoid.SeatPart then hub:Notify("Leave your seat before flinging"); return end
+        local target, targetRoot, best = nil, nil, math.huge
+        for _, other in Players:GetPlayers() do
+            local otherRole = state.role(other)
+            if other ~= player and (otherRole == role or role == "Sheriff" and otherRole == "Hero") then
+                local char = other.Character
+                local part = char and char:FindFirstChild("HumanoidRootPart")
+                local hum = char and char:FindFirstChildOfClass("Humanoid")
+                if part and hum and hum.Health > 0 and not char:FindFirstChildOfClass("ForceField") then
+                    local distance = (part.Position - root.Position).Magnitude
+                    if distance < best then target, targetRoot, best = other, part, distance end
+                end
+            end
+        end
+        if not target then hub:Notify("No living " .. string.lower(role) .. " found"); return end
+        local current = {character = character, root = root, humanoid = humanoid, origin = root.CFrame,
+            autoRotate = humanoid.AutoRotate, collisions = {}}
+        for _, part in character:GetDescendants() do
+            if part:IsA("BasePart") then current.collisions[part] = part.CanCollide end
+        end
+        session = current
+        hub.mm2.flinging = true
+        hub.mm2.clearCollisions()
+        humanoid.AutoRotate = false
+        task.spawn(function()
+            local ok, err = pcall(function()
+                local started = os.clock()
+                while session == current and hub.alive and state.active() and os.clock() - started < 1.2 do
+                    if player.Character ~= character or humanoid.Health <= 0 or not root.Parent
+                        or not targetRoot.Parent or target.Character ~= targetRoot.Parent or not state.role(target) then break end
+                    for part in current.collisions do if part.Parent then part.CanCollide = true end end
+                    local angle = (os.clock() - started) * 35
+                    local offset = Vector3.new(math.cos(angle), 0.1, math.sin(angle)) * 0.65
+                    root.CFrame = CFrame.new(targetRoot.Position + offset)
+                    root.AssemblyLinearVelocity = -offset.Unit * 10000 + Vector3.new(0, 10000, 0)
+                    root.AssemblyAngularVelocity = Vector3.new(100000, 100000, 100000)
+                    RunService.RenderStepped:Wait()
+                    if session ~= current or not root.Parent then break end
+                    root.AssemblyLinearVelocity = Vector3.zero
+                    root.AssemblyAngularVelocity = Vector3.zero
+                    RunService.Heartbeat:Wait()
+                end
+            end)
+            if session == current then restore() end
+            if not ok and hub.alive then hub:Notify("Fling stopped; returned to your starting position"); warn(tostring(err)) end
+        end)
+    end
+    tab:CreateButton({name = "Fling sheriff", callback = function() fling("Sheriff") end})
+    tab:CreateButton({name = "Fling murderer", callback = function() fling("Murderer") end})
+    local destroy = hub.Destroy
+    hub.Destroy = function(self) restore(); destroy(self) end
+end
+
 return function(hub)
     local Players = game:GetService("Players")
     local cfg = {murderer = true, sheriff = true, innocent = true, gun = true, coins = false,
@@ -349,7 +444,7 @@ return function(hub)
     end})
     -- Pair only local and remote character parts; world collision stays intact.
     local function updateCollisions()
-        if not cfg.antiFling then return end
+        if not cfg.antiFling or hub.mm2 and hub.mm2.flinging then return end
         local character = Players.LocalPlayer.Character
         local localParts, remoteParts, active = {}, {}, {}
         if character then
@@ -537,13 +632,15 @@ return function(hub)
     end
     hub:Update()
     save()
-    setupMain(hub, {
+    local state = {
         active = function() return roundActive end,
         role = function(player)
             if not roundActive or player:GetAttribute("Alive") ~= true or os.clock()-lastRoles >= 4 then return nil end
             local data = roles[player.Name]
             return data and not data.Dead and not data.Killed and data.Role or nil
         end,
-    })
+    }
+    setupMain(hub, state)
+    setupFling(hub, state)
     tab:Select()
 end
