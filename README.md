@@ -4,6 +4,7 @@ saase.....
 
 ## Supported games
 
+- Skyfront: Military Flight Sim
 - Throw An Egg Into Space
 - +1 UPGRADE PER KILL
 - Arsenal
