@@ -85,26 +85,22 @@ return function(hub)
             if onChange then onChange(value) end
         end})
     end
+    main.tabPageLayout.Padding = UDim.new(0, 14)
+    main:CreateSection({name = "Farming"})
     toggle("Auto throw", "autoThrow", function(value)
         if not value then cancelThrow() end
     end)
-    main:CreateText({text = "Throws repeatedly and aims for perfect timing. You can move and look around normally."})
-    toggle("Auto place best pets", "autoPlace")
-    main:CreateButton({name = "Place best pets", callback = function() remote:FireServer("equipBest") end})
-    main:CreateText({text = "Keeps your strongest pets in your pen."})
-    toggle("Auto upgrade bench", "autoBench")
-    toggle("Auto upgrade trail", "autoTrail")
-    main:CreateText({text = "Buys affordable upgrades with cash and equips your best trail. Bench upgrades come first."})
-    toggle("Auto claim rewards", "autoRewards")
-    main:CreateText({text = "Claims ready rewards and collects pet income."})
     toggle("Auto XP", "walkingXP", function(value)
         if not value then stopXP() end
     end)
-    main:CreateText({text = "Earns XP while you move. Briefly visits your bench to start, then brings you back. With Auto throw on, trains between throws."})
-    local throwStatus = main:CreateText({text = "Auto throw: off"})
-    local xpStatus = main:CreateText({text = "Auto XP: off"})
-    local buyStatus = main:CreateText({text = "Upgrades: off"})
-    local rewardStatus = main:CreateText({text = "Rewards: off"})
+    main:CreateSection({name = "Pets"})
+    toggle("Auto place best pets", "autoPlace")
+    main:CreateButton({name = "Place best pets", callback = function() remote:FireServer("equipBest") end})
+    main:CreateSection({name = "Upgrades"})
+    toggle("Auto upgrade bench", "autoBench")
+    toggle("Auto upgrade trail", "autoTrail")
+    main:CreateSection({name = "Rewards"})
+    toggle("Auto claim rewards", "autoRewards")
     local rewardAttempts, lastReward, nextRewards = 0, "none", 0
     local rewardCooldown = {}
     local groupEligible
@@ -341,19 +337,7 @@ return function(hub)
         end
         buyUpgrades(now)
         claimRewards(now)
-        if now - lastStatus >= 1 then
-            lastStatus = now
-            local throwLabels = {starting = "starting", meter = "timing throw", flight = "egg in flight"}
-            local xpLabels = {approaching = "starting at bench", starting = "starting", training = "earning XP"}
-            throwStatus:Set(string.format("Auto throw: %s | Throws: %d | Perfect: %d",
-                session and throwLabels[session.phase] or cfg.autoThrow and "waiting" or "off", completed, perfect))
-            xpStatus:Set(string.format("Auto XP: %s | Session XP: %.2f",
-                not cfg.walkingXP and "off" or session and "waiting for throw to finish" or xp and xpLabels[xp.phase] or "waiting",
-                (player:GetAttribute("Strength") or initialStrength) - initialStrength))
-            buyStatus:Set("Bench: " .. (cfg.autoBench and lastBench or "off") .. " | Trail: " .. (cfg.autoTrail and lastTrail or "off")
-                .. (lastError ~= "" and (" | " .. lastError) or ""))
-            rewardStatus:Set(not cfg.autoRewards and "Rewards: off" or ("Rewards: checking | Last request: " .. lastReward))
-        end
+
     end
     table.insert(connections, RunService.Heartbeat:Connect(function(dt)
         local ok, err = pcall(step, dt)
