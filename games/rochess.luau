@@ -23,6 +23,28 @@ return function(hub)
     local status = tab:CreateText({text = "Autoplay: off"})
     tab:CreateText({text = "Standard chess: online and bot games. Supports castling, en passant and all promotions."})
     local lastSession, lastPly, retryAt
+    local cache, cacheOrder = {}, {}
+    local profile = {depth = 20, time = 0.2, rating = 3000, noise = 0, blunder = 0}
+    local function chooseMove(session, cancelled)
+        local legal = session.engine:legalMoves()
+        if #legal == 0 then return nil end
+        if #legal == 1 then return session.engine:moveToUci(legal[1]), {source = "forced"} end
+        local fen, moves = session:searchArgs()
+        -- Include the full history: identical boards can have different repetition draws.
+        local key = (fen or Engine.START_FEN) .. "|" .. table.concat(moves, " ")
+        local cached = cache[key]
+        if cached and session.engine:moveFromUci(cached.uci) then
+            return cached.uci, {source = "cached", depth = cached.depth}
+        end
+        -- RoChess already ships an opening book. Its think() checks that before searching.
+        local uci, info = bot.think(fen, moves, profile, {cancelled = cancelled, slice = 0.005})
+        if not cancelled() and uci and session.engine:moveFromUci(uci) then
+            if not cache[key] then table.insert(cacheOrder, key) end
+            cache[key] = {uci = uci, depth = info and info.depth}
+            if #cacheOrder > 256 then cache[table.remove(cacheOrder, 1)] = nil end
+        end
+        return uci, info
+    end
     task.spawn(function()
         while hub.alive do
             local ok, err = pcall(function()
@@ -41,10 +63,7 @@ return function(hub)
                         or session.over or #session.ucis ~= ply or not session:isMyTurn()
                 end
                 status:Set("Autoplay: thinking...")
-                local fen, moves = session:searchArgs()
-                local uci, info = bot.think(fen, moves,
-                    {depth = 20, time = 1, rating = 3000, noise = 0, blunder = 0},
-                    {cancelled = cancelled, slice = 0.005})
+                local uci, info = chooseMove(session, cancelled)
                 if cancelled() then return end
                 local move = uci and session.engine:moveFromUci(uci)
                 if not move then status:Set("Autoplay: no legal move"); return end
@@ -56,7 +75,7 @@ return function(hub)
                     or "Autoplay: move pending; retrying")
             end)
             if not ok and hub.alive then status:Set("Autoplay: " .. tostring(err)) end
-            task.wait(0.25)
+            task.wait(0.1)
         end
     end)
     tab:Select()
