@@ -13,8 +13,12 @@ return function(ui)
         for k, v in pairs(cfg) do if typeof(saved[k]) == typeof(v) then cfg[k] = saved[k] end end
     end)
     local target, picking, firing = nil, false, false
+    local pickVersion = 0
     local tab = ui:CreateFunctionTab("Main", "crosshair")
     local function notify(s) ui:Notify(s) end
+    table.insert(ui.connections, remotes.Strike.OnClientEvent:Connect(function(kind, message)
+        if ui.alive and kind == "Notice" then notify(tostring(message)) end
+    end))
     local function folder()
         local map = workspace:FindFirstChild("OilPlacementMap")
         return map and map:FindFirstChild("PlacedDrills")
@@ -58,38 +62,79 @@ return function(ui)
         return true
     end
     local function fire()
-        if picking or firing or not ui.alive then return end
+        if not ui.alive then return end
+        if picking then notify("Finish or cancel target selection first"); return end
+        if firing then notify("Salvo is already in progress"); return end
         if not target then notify("Select a shared target first"); return end
         local list, point = units(), target
         if #list == 0 then notify("No ready weapons. Load ammunition first."); return end
-        firing = true
+        if player:GetAttribute("AtWar") ~= true then
+            notify("Not at war. Declare war through the game's War Room (G), then fire again.")
+            return
+        end
+        local character = player.Character
+        local rootPart = character and character:FindFirstChild("HumanoidRootPart")
+        if not rootPart then notify("Character unavailable"); return end
+        local nearby, far = {}, 0
+        for _, m in ipairs(list) do
+            if (rootPart.Position - m:GetPivot().Position).Magnitude <= 48 then nearby[#nearby + 1] = m
+            else far += 1 end
+        end
+        if #nearby == 0 then notify("Stand closer to your weapons (within 48 studs), then fire again"); return end
+        list = nearby
+        if far > 0 then notify(tostring(far) .. " distant weapons will be skipped; stand within 48 studs") end
         local function launch()
-            if not ui.alive then firing = false; return end
+            if not ui.alive or firing then return end
             local ok, err = pcall(function()
+                if confirm.isOpen and confirm.isOpen() then notify("Finish the game's attack confirmation first"); return end
                 confirm.guard(confirm.victimAt(point), function()
-                    if not ui.alive then return end
+                    if not ui.alive or firing then return end
+                    firing = true
                     local sent = 0
+                    local observed = {}
                     for _, m in ipairs(list) do
-                        if ready(m) then
+                        if ready(m) and rootPart.Parent and (rootPart.Position - m:GetPivot().Position).Magnitude <= 48 then
+                            local before = {m:GetAttribute("Loaded"), m:GetAttribute("Drones"), m:GetAttribute("Rounds")}
                             local good, result = pcall(dispatch, m, point)
-                            if good and result then sent += 1 elseif not good then warn("Saase strike: " .. tostring(result)) end
+                            if good and result then
+                                sent += 1
+                                observed[#observed + 1] = {model = m, before = before}
+                            elseif not good then warn("Saase strike: " .. tostring(result)) end
                         end
                     end
-                    notify("Fire commands sent to " .. sent .. " weapons; server rules still apply")
+                    notify("Sent salvo to " .. sent .. " nearby weapons; checking launches")
+                    task.spawn(function()
+                        local changed, deadline = {}, os.clock() + 4
+                        repeat
+                            for _, entry in ipairs(observed) do
+                                local m, b = entry.model, entry.before
+                                if not m.Parent or m:GetAttribute("Busy") or m:GetAttribute("Loaded") ~= b[1]
+                                    or m:GetAttribute("Drones") ~= b[2] or m:GetAttribute("Rounds") ~= b[3] then changed[m] = true end
+                            end
+                            task.wait(0.1)
+                        until not ui.alive or os.clock() >= deadline
+                        firing = false
+                        if ui.alive then
+                            local count = 0
+                            for _ in pairs(changed) do count += 1 end
+                            notify(count .. "/" .. sent .. " weapons showed ammo/busy changes"
+                                .. (count == 0 and "; no launch confirmed. Check war, shields, range and game messages." or ""))
+                        end
+                    end)
                 end)
             end)
-            if not ok then notify("Strike failed: " .. tostring(err)) end
-            task.delay(2, function() firing = false end)
+            if not ok then firing = false; notify("Strike failed: " .. tostring(err)) end
         end
         local silo = false
         for _, m in ipairs(list) do if m.Name == "MissileSilo" then silo = true end end
         if silo then
             ui.window:Popup({title = "Launch including missile silos?", content = "This salvo includes loaded missile silos.",
                 options = {{text = "Launch", callback = launch}, {text = "Cancel", callback = function() firing = false end}}})
-        else launch() end
+        else task.spawn(launch) end
     end
     tab:CreateButton({name = "Select shared target", callback = function()
-        if picking or firing then return end
+        if picking then notify("Target selection is open. Finish it or use Cancel target selection."); return end
+        if firing then notify("Wait for the current salvo"); return end
         local pick = player.PlayerScripts:FindFirstChild("ReconPick")
         local root, origin = folder(), nil
         if root then for _, m in ipairs(root:GetChildren()) do
@@ -97,12 +142,28 @@ return function(ui)
         end end
         if not pick or not origin then notify("Target planner or owned weapon unavailable"); return end
         picking = true
-        local ok, point = pcall(function() return pick:Invoke({from = origin, title = "SAASE HUB / SHARED TARGET", banner = "ALL WEAPONS TARGET SET"}) end)
-        picking = false
-        if ok and typeof(point) == "Vector3" and ui.alive then
-            target = point
-            notify(string.format("Shared target: %.0f, %.0f, %.0f", point.X, point.Y, point.Z))
-        elseif not ok then notify("Target planner failed: " .. tostring(point)) end
+        pickVersion += 1
+        local version = pickVersion
+        task.spawn(function()
+            local ok, point = pcall(function() return pick:Invoke({from = origin, title = "SAASE HUB / SHARED TARGET", banner = "ALL WEAPONS TARGET SET"}) end)
+            if version ~= pickVersion or not ui.alive then return end
+            picking = false
+            if ok and typeof(point) == "Vector3" then
+                target = point
+                notify(string.format("Shared target: %.0f, %.0f, %.0f", point.X, point.Y, point.Z))
+            elseif not ok then notify("Target planner failed: " .. tostring(point))
+            else notify("No target selected; close any open game planner and try again") end
+        end)
+        task.delay(90, function()
+            if picking and version == pickVersion then
+                pickVersion += 1; picking = false
+                notify("Target selection timed out. Close the game planner before retrying.")
+            end
+        end)
+    end})
+    tab:CreateButton({name = "Cancel target selection", callback = function()
+        pickVersion += 1; picking = false
+        notify("Selection cancelled. Close the game's planner with Escape if it is still open.")
     end})
     tab:CreateButton({name = "Fire all ready weapons at target", callback = fire})
     tab:CreateButton({name = "Check ready weapons", callback = function() notify(tostring(#units()) .. " weapons ready") end})
