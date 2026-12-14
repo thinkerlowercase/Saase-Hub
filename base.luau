@@ -443,11 +443,21 @@ function Base:Inventory(player)
         end
     end
     table.sort(names)
-    for i, name in names do
-        if counts[name] > 1 then names[i] = name .. " x" .. counts[name] end
+    self.itemColors = self.itemColors or {}
+    self.inventoryLabels = self.inventoryLabels or {}
+    local plain, rich = {}, {}
+    for _, name in names do
+        if not self.itemColors[name] then
+            self.itemColors[name] = Color3.fromHSV(math.random(), 0.55 + math.random() * 0.3, 1):ToHex()
+        end
+        local label = (counts[name] > 1 and (tostring(counts[name]) .. "x ") or "") .. name
+        table.insert(plain, label)
+        local escaped = label:gsub("&", "&amp;"):gsub("<", "&lt;"):gsub(">", "&gt;"):gsub('"', "&quot;")
+        table.insert(rich, '<font color="#' .. self.itemColors[name] .. '">' .. escaped .. '</font>')
     end
-    if not backpack then return "Inventory: not replicated" end
-    return #names > 0 and ("Inventory: " .. table.concat(names, ", ")) or "Inventory: empty (visible items)"
+    local text = table.concat(plain, ", ")
+    if text ~= "" then self.inventoryLabels[text] = table.concat(rich, ", ") end
+    return text
 end
 
 function Base:Mark(model, part, text, color, outline, labels, seen)
@@ -471,7 +481,7 @@ function Base:Mark(model, part, text, color, outline, labels, seen)
         label.TextSize = 14
         label.TextStrokeTransparency = 0.2
         label.TextWrapped = true
-        label.RichText = false
+        label.RichText = true
         label.Parent = b
         mark = {highlight = h, billboard = b, label = label}
         self.marks[model] = mark
@@ -485,13 +495,19 @@ function Base:Mark(model, part, text, color, outline, labels, seen)
     mark.billboard.Adornee = part
     mark.billboard.Enabled = visible and labels
     mark.billboard.MaxDistance = self.options.distance
-    mark.label.Text = text
+    local lines = string.split(text, "\n")
+    for i, line in lines do
+        lines[i] = self.inventoryLabels and self.inventoryLabels[line]
+            or line:gsub("&", "&amp;"):gsub("<", "&lt;"):gsub(">", "&gt;"):gsub('"', "&quot;")
+    end
+    mark.label.Text = table.concat(lines, "\n")
     mark.label.TextColor3 = color
     mark.label.Font = Enum.Font[self.options.font] or Enum.Font.Gotham
 end
 
 function Base:Update()
     if not self.alive then return end
+    self.inventoryLabels = {}
     local seen = {}
     if not self.customPlayerESP then
     for _, p in Players:GetPlayers() do

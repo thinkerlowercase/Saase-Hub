@@ -4,6 +4,7 @@ saase.....
 
 ## Supported games
 
+- Arsenal
 - FPV Simulator [BETA] [REALISTIC]
 - Murder Mystery 2
 - PlaneNG [Crash Physics🎄]
