@@ -22,7 +22,7 @@ return function(hub)
     local cfg = {enabled = false, range = 3, players = true, bots = true,
         thirdPerson = false, cameraDistance = 4, rotate = true,
         autoHeal = false, healHealth = 70, healCooldown = 5,
-        autoBattlePass = false, autoRewards = false}
+        autoBattlePass = false, autoRewards = false, antiVoid = false}
     local path = "Saase hub/10776896401.main.json"
     pcall(function()
         local saved = HttpService:JSONDecode(readfile(path))
@@ -60,6 +60,10 @@ return function(hub)
         save(); hub:SaveConfig(); hub:Notify("Settings saved")
     end})
     misc:CreateText({text = "Settings also save automatically whenever you change a control."})
+    misc:CreateToggle({name = "Anti-void", value = cfg.antiVoid, callback = function(value)
+        cfg.antiVoid = value; save()
+    end})
+    local voidStatus = misc:CreateText({text = "Anti-void: off"})
     local originalCompute = CameraCtl.compute
     local originalMode = CameraCtl.mode
     local cameraActive = false
@@ -161,6 +165,55 @@ return function(hub)
     local function inLobby()
         local phys = Controller.phys
         return CameraCtl.lobby or World.isSafeZone(phys.x, phys.y, phys.z)
+    end
+    local safeGround, safeTp, safeEntity, nextRescue = nil, nil, nil, 0
+    local rescues = 0
+    local function solid(id)
+        local block = Blocks.get(id)
+        return block.solid and not block.invisible and id ~= Blocks.LAVA and id ~= Blocks.WATER
+    end
+    local function supported(x, y, z)
+        -- Require support under the whole footprint so the return point is inside the edge.
+        for _, offset in ipairs({Vector2.zero, Vector2.new(0.35, 0.35),
+            Vector2.new(-0.35, 0.35), Vector2.new(0.35, -0.35), Vector2.new(-0.35, -0.35)}) do
+            local hit = World.raycast(x + offset.X, y + 0.1, z + offset.Y, 0, -1, 0, 0.4, solid)
+            if not hit then return false end
+        end
+        for _, height in ipairs({0.2, 1, 1.7}) do
+            if solid(World.get(math.floor(x), math.floor(y + height), math.floor(z))) then return false end
+        end
+        return true
+    end
+    local function updateVoid(now)
+        local phys = Controller.phys
+        local entity = Views.localId
+        if not Controller.alive or safeTp ~= Controller.tpSeq or safeEntity ~= entity then
+            safeGround = nil
+            safeTp, safeEntity = Controller.tpSeq, entity
+        end
+        if not cfg.antiVoid or not Controller.alive then return end
+        if phys.onGround and not phys.inLava and not phys.inWater and supported(phys.x, phys.y, phys.z) then
+            safeGround = Vector3.new(phys.x, phys.y, phys.z)
+            return
+        end
+        if not safeGround or now < nextRescue or phys.my >= 0
+            or phys.y > safeGround.Y - 4 then return end
+        -- A normal jump/drop onto a lower part of the map must remain possible.
+        local floor = World.raycast(phys.x, phys.y + 0.1, phys.z, 0, -1, 0,
+            math.max(1, phys.y - Config.VOID_Y + 1), solid)
+        if floor then return end
+        if not supported(safeGround.X, safeGround.Y, safeGround.Z) then
+            safeGround = nil
+            return
+        end
+        if Controller.carts and Controller.carts.riding then Controller.carts.dismount(phys, false) end
+        phys.x, phys.y, phys.z = safeGround.X, safeGround.Y + 0.1, safeGround.Z
+        phys.mx, phys.my, phys.mz = 0, 0, 0
+        phys.fallDistance = 0
+        phys.onGround = false
+        Controller.teleported = true
+        nextRescue = now + 0.75
+        rescues += 1
     end
     local healState, nextHeal = nil, 0
     local healItems = {"golden_head", "golden_apple", "god_apple"}
@@ -305,6 +358,7 @@ return function(hub)
     local lastStatus, engaged = 0, nil
     hub:Connect(game:GetService("RunService").Heartbeat, function()
         local now = os.clock()
+        updateVoid(now)
         updateHeal(now)
         updateClaims(now)
         local target
@@ -322,6 +376,8 @@ return function(hub)
         end
         if now - lastStatus >= 0.25 then
             lastStatus = now
+            voidStatus:Set(not cfg.antiVoid and "Anti-void: off" or
+                ("Anti-void: " .. (safeGround and "ready" or "waiting for safe ground") .. " | returns: " .. rescues))
             healStatus:Set(not cfg.autoHeal and "Auto heal: off" or
                 (healState and ("Auto heal: using " .. healState.id) or "Auto heal: watching health / healing hotbar items"))
             status:Set(not cfg.enabled and "Kill aura: off" or
@@ -339,7 +395,9 @@ return function(hub)
         if cameraActive then CameraCtl.mode = originalMode end
         if previousCleanup then previousCleanup() end
     end
-    hub.upgrade = {config = cfg, metrics = metrics, choose = choose, save = save}
+    hub.upgrade = {config = cfg, metrics = metrics, choose = choose, save = save,
+        void = {update = updateVoid, state = function() return safeGround, rescues end,
+            reset = function() safeGround = nil end}}
     hub:Update()
     main:Select()
 end
