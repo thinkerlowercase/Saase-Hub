@@ -7,6 +7,7 @@ saase.....
 - Arsenal
 - FPV Simulator [BETA] [REALISTIC]
 - Murder Mystery 2
+- RoChess
 - PlaneNG [Crash Physics🎄]
 
 ```lua
