@@ -24,7 +24,7 @@ return function(hub)
     tab:CreateText({text = "Standard chess: online and bot games. Supports castling, en passant and all promotions."})
     local lastSession, lastPly, retryAt
     local cache, cacheOrder = {}, {}
-    local profile = {depth = 20, time = 0.2, rating = 3000, noise = 0, blunder = 0}
+    local profile = {depth = 4, time = 0.035, rating = 3000, noise = 0, blunder = 0}
     local function chooseMove(session, cancelled)
         local legal = session.engine:legalMoves()
         if #legal == 0 then return nil end
@@ -37,7 +37,9 @@ return function(hub)
             return cached.uci, {source = "cached", depth = cached.depth}
         end
         -- RoChess already ships an opening book. Its think() checks that before searching.
-        local uci, info = bot.think(fen, moves, profile, {cancelled = cancelled, slice = 0.005})
+        -- Search.checkTime yields across frames when slice is enabled. Keep this
+        -- short search synchronous; its deadline still limits computation.
+        local uci, info = bot.think(fen, moves, profile, {cancelled = cancelled, slice = false})
         if not cancelled() and uci and session.engine:moveFromUci(uci) then
             if not cache[key] then table.insert(cacheOrder, key) end
             cache[key] = {uci = uci, depth = info and info.depth}
@@ -63,7 +65,9 @@ return function(hub)
                         or session.over or #session.ucis ~= ply or not session:isMyTurn()
                 end
                 status:Set("Autoplay: thinking...")
+                local started = os.clock()
                 local uci, info = chooseMove(session, cancelled)
+                local elapsed = math.floor((os.clock() - started) * 1000 + 0.5)
                 if cancelled() then return end
                 local move = uci and session.engine:moveFromUci(uci)
                 if not move then status:Set("Autoplay: no legal move"); return end
@@ -71,11 +75,11 @@ return function(hub)
                 local from, to = Engine.moveSquares64(move)
                 lastSession, lastPly, retryAt = session, ply, os.clock() + 3
                 local accepted = app.onBoardMove(from, to, Engine.movePromo(move), false)
-                status:Set(accepted and ("Autoplay: " .. uci .. (info and info.depth and (" | depth " .. info.depth) or ""))
+                status:Set(accepted and ("Autoplay: " .. uci .. " | " .. elapsed .. " ms" .. (info and info.depth and (" | depth " .. info.depth) or ""))
                     or "Autoplay: move pending; retrying")
             end)
             if not ok and hub.alive then status:Set("Autoplay: " .. tostring(err)) end
-            task.wait(0.1)
+            task.wait()
         end
     end)
     tab:Select()
