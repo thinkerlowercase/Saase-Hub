@@ -3,7 +3,7 @@ local root = "https://raw.githubusercontent.com/thinkerlowercase/Saase-Hub/main/
 local revision = game:GetService("HttpService"):GenerateGUID(false)
 local ui = loadstring(game:HttpGet(root .. "base.luau?v=" .. revision))()
 local games = {
-    [10775691788] = {module = "games/eggspace.luau"}, -- Throw An Egg Into Space
+    [10775691788] = {module = "games/eggspace.luau", revision = "49d919e0589b7db091a6163d3b30ca55ae5b29dd"}, -- Throw An Egg Into Space
     [10776896401] = {module = "games/upgrade.luau"}, -- +1 UPGRADE PER KILL
     [10773907070] = {module = "games/rochess.luau"}, -- RoChess
     [111958650] = {module = "games/arsenal.luau"}, -- Arsenal
@@ -17,7 +17,8 @@ pcall(function() name = game:GetService("MarketplaceService"):GetProductInfo(gam
 local hub = ui.new(name)
 if entry then
     local ok, err = pcall(function()
-        loadstring(game:HttpGet(root .. entry.module .. "?v=" .. revision))()(hub)
+        local moduleRoot = entry.revision and ("https://raw.githubusercontent.com/thinkerlowercase/Saase-Hub/" .. entry.revision .. "/") or root
+        loadstring(game:HttpGet(moduleRoot .. entry.module .. "?v=" .. revision))()(hub)
     end)
     if not ok then hub:Notify("Game module failed: " .. tostring(err)) end
 else
