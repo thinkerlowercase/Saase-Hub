@@ -16,7 +16,7 @@ function Base.new(gameName)
     if env.SaaseHub then env.SaaseHub:Destroy() end
     local self = setmetatable({alive = true, connections = {}, marks = {},
         options = {players = true, names = true, inventory = true, drones = true,
-            nameMode = "Display name", font = "Gotham", distance = 10000, antiAfk = false,
+            nameMode = "Display name", font = "Gotham", distance = 10000, antiAfk = true,
             backgroundFile = "logo.png", backgroundOpacity = 10, backgroundEnabled = true,
             droneFolderOpen = false, functionsExpanded = true, unlockFps = true,
             walkSpeed = 16, vehicleFlySpeed = 60, vehicleFly = false, noclip = false,
