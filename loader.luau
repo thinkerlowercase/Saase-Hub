@@ -3,6 +3,7 @@ local root = "https://raw.githubusercontent.com/thinkerlowercase/Saase-Hub/main/
 local revision = game:GetService("HttpService"):GenerateGUID(false)
 local ui = loadstring(game:HttpGet(root .. "base.luau?v=" .. revision))()
 local games = {
+    [10776896401] = {module = "games/upgrade.luau"}, -- +1 UPGRADE PER KILL
     [10773907070] = {module = "games/rochess.luau"}, -- RoChess
     [111958650] = {module = "games/arsenal.luau"}, -- Arsenal
     [10778253508] = {module = "games/planeng.luau"}, -- PlaneNG
@@ -36,3 +37,5 @@ else
 end
 print("Saase hub ready", game.GameId, game.PlaceId)
 return hub
+
+

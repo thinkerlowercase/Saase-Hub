@@ -1,0 +1,240 @@
+-- +1 UPGRADE PER KILL: custom entity combat and ESP.
+return function(hub)
+    local Players = game:GetService("Players")
+    local player = Players.LocalPlayer
+    local client = player.PlayerScripts:WaitForChild("Client", 10)
+    assert(client, "Game client unavailable")
+    local Controller = require(client.Controller)
+    local Views = require(client.Views)
+    local shared = game.ReplicatedStorage.Shared
+    local Config = require(shared.Config)
+    local World = require(shared.World)
+    local Blocks = require(shared.Blocks)
+    local Items = require(shared.Items)
+    local HttpService = game:GetService("HttpService")
+    -- Game module callbacks cannot edit descendants of CoreGui in this client.
+    hub.gui.Parent = player:WaitForChild("PlayerGui")
+    hub.gui.ResetOnSpawn = false
+    hub.window.screenGui.Parent = player.PlayerGui
+    hub.window.screenGui.ResetOnSpawn = false
+    local CameraCtl = require(client.CameraCtl)
+    local Physics = require(shared.Physics)
+    local cfg = {enabled = false, range = 3, cps = 6, players = true, bots = true,
+        thirdPerson = false, cameraDistance = 4, rotate = true}
+    local path = "Saase hub/10776896401.main.json"
+    pcall(function()
+        local saved = HttpService:JSONDecode(readfile(path))
+        for key, default in cfg do
+            if typeof(saved[key]) == typeof(default) then cfg[key] = saved[key] end
+        end
+    end)
+    cfg.range = math.clamp(cfg.range, 1, Config.REACH_ENTITY)
+    cfg.cps = math.clamp(cfg.cps, 1, 10)
+    cfg.cameraDistance = math.clamp(cfg.cameraDistance, 2, 10)
+    local function save()
+        pcall(function() writefile(path, HttpService:JSONEncode(cfg)) end)
+    end
+    local main = hub:CreateFunctionTab("Main", "swords")
+    local status = main:CreateText({text = "Kill aura: off"})
+    main:CreateToggle({name = "Kill aura", value = cfg.enabled, callback = function(value)
+        cfg.enabled = value; save()
+    end})
+    main:CreateSlider({name = "Aura range (blocks)", range = {1, Config.REACH_ENTITY},
+        increment = 0.1, value = cfg.range, callback = function(value) cfg.range = value; save() end})
+    main:CreateSlider({name = "Attacks per second", range = {1, 10}, increment = 1,
+        value = cfg.cps, callback = function(value) cfg.cps = value; save() end})
+    main:CreateToggle({name = "Target players", value = cfg.players, callback = function(value)
+        cfg.players = value; save()
+    end})
+    main:CreateToggle({name = "Target bots", value = cfg.bots, callback = function(value)
+        cfg.bots = value; save()
+    end})
+    main:CreateToggle({name = "Face aura target (keep camera free)", value = cfg.rotate, callback = function(value)
+        cfg.rotate = value; save()
+    end})
+    main:CreateText({text = "Attacks nearby enemies in every direction with your selected item. Range uses game blocks. Walls and teammates are excluded."})
+    local misc = hub:CreateFunctionTab("Misc", "settings")
+    local originalCompute = CameraCtl.compute
+    local originalMode = CameraCtl.mode
+    local cameraActive = false
+    local function applyCamera()
+        if cfg.thirdPerson and not CameraCtl.lobby then
+            CameraCtl.mode = 1
+            cameraActive = true
+        elseif cameraActive then
+            CameraCtl.mode = originalMode
+            cameraActive = false
+        end
+    end
+    misc:CreateToggle({name = "Third person", value = cfg.thirdPerson, callback = function(value)
+        cfg.thirdPerson = value; applyCamera(); save()
+    end})
+    misc:CreateSlider({name = "Camera distance (blocks)", range = {2, 10}, increment = 0.5,
+        value = cfg.cameraDistance, callback = function(value) cfg.cameraDistance = value; save() end})
+    local function computeCamera(controller, alpha, previous)
+        applyCamera()
+        local cf, fov, water, lava = originalCompute(controller, alpha, previous)
+        if cfg.thirdPerson and not CameraCtl.lobby then
+            local phys = controller.phys
+            local x = previous.x + (phys.x - previous.x) * alpha
+            local y = previous.eye + (phys.y + Config.EYE_HEIGHT - previous.eye) * alpha
+            local z = previous.z + (phys.z - previous.z) * alpha
+            local dx, dy, dz = Physics.look(phys.yaw, phys.pitch)
+            dx, dy, dz = -dx, -dy, -dz
+            local distance = cfg.cameraDistance
+            for _, offset in ipairs({Vector3.zero, Vector3.new(0.1, 0.1, 0.1),
+                Vector3.new(-0.1, -0.1, -0.1)}) do
+                local hit = World.raycast(x + offset.X, y + offset.Y, z + offset.Z,
+                    dx, dy, dz, distance, function(id)
+                        local block = Blocks.get(id)
+                        return block.solid and not block.invisible
+                    end)
+                if hit then distance = math.min(distance, math.max(0.1, hit.dist - 0.15)) end
+            end
+            local eye = Vector3.new(x, y, z) * Config.BS
+            cf = CFrame.lookAt(eye + Vector3.new(dx, dy, dz) * distance * Config.BS, eye)
+        end
+        return cf, fov, water, lava
+    end
+    CameraCtl.compute = computeCamera
+    applyCamera()
+    local function enemy(v)
+        if v.isLocal or not v.alive or not v.seen or v.mine or not v.folder or Views.teammate(v) then return false end
+        if Views.allow and not Views.allow(v.id) then return false end
+        local soloFor = v.folder:GetAttribute("SoloFor")
+        if soloFor and soloFor ~= 0 and soloFor ~= player.UserId then return false end
+        return true
+    end
+    local function choose()
+        local ex, ey, ez = Controller.eye()
+        local best, distance = nil, cfg.range
+        for _, v in pairs(Views.list) do
+            local kind = v.folder and v.folder:GetAttribute("Kind")
+            if enemy(v) and not World.isSafeZone(v.x, v.y, v.z)
+                and ((kind == "player" and cfg.players) or (kind == "bot" and cfg.bots)) then
+                local scale = v.scale or 1
+                local half = (v.boxW or 0.6) * scale / 2
+                local tx = math.clamp(ex, v.x - half, v.x + half)
+                local ty = math.clamp(ey, v.y, v.y + (v.boxH or 1.8) * scale)
+                local tz = math.clamp(ez, v.z - half, v.z + half)
+                local dx, dy, dz = tx - ex, ty - ey, tz - ez
+                local d = math.sqrt(dx * dx + dy * dy + dz * dz)
+                if d <= distance then
+                    local wall
+                    if d > 0.001 then
+                        wall = World.raycast(ex, ey, ez, dx / d, dy / d, dz / d, d, function(id)
+                            local block = Blocks.get(id)
+                            return block.solid and not block.invisible
+                        end)
+                    end
+                    if not wall then best, distance = v, d end
+                end
+            end
+        end
+        return best
+    end
+    local Net = require(shared.Net)
+    local originalPackMove, originalTickView = Net.packMove, Views.tickView
+    local rotationTarget
+    local function inLobby()
+        local phys = Controller.phys
+        return CameraCtl.lobby or World.isSafeZone(phys.x, phys.y, phys.z)
+    end
+    local function active()
+        return cfg.enabled and Controller.alive and not inLobby() and not Controller.inputLocked and not Controller.frozen
+            and not Controller.noClicks and not Controller.using and not Controller.holdingBlock()
+    end
+    local function rotation()
+        rotationTarget = active() and cfg.rotate and choose() or nil
+        if not rotationTarget then return nil end
+        local ex, ey, ez = Controller.eye()
+        local dx = rotationTarget.x - ex
+        local dy = rotationTarget.y + 0.9 * (rotationTarget.scale or 1) - ey
+        local dz = rotationTarget.z - ez
+        local yaw = math.deg(math.atan2(dz, dx)) - 90
+        local pitch = -math.deg(math.atan2(dy, math.sqrt(dx * dx + dz * dz)))
+        return yaw, pitch
+    end
+    local function packMove(seq, tp, x, y, z, mx, my, mz, yaw, pitch, fall, flags)
+        local targetYaw, targetPitch = rotation()
+        if targetYaw then yaw, pitch = targetYaw, targetPitch end
+        return originalPackMove(seq, tp, x, y, z, mx, my, mz, yaw, pitch, fall, flags)
+    end
+    local function tickView(view, state)
+        if view.isLocal and state then
+            local yaw, pitch = rotation()
+            if yaw then
+                state = table.clone(state)
+                state.yaw, state.pitch = yaw, pitch
+            end
+        end
+        return originalTickView(view, state)
+    end
+    Net.packMove, Views.tickView = packMove, tickView
+    hub.customPlayerESP = true
+    hub.updateGame = function(self, seen)
+        for _, v in pairs(Views.list) do
+            if enemy(v) then
+                local model = v.model and v.model.model
+                local part = model and (model:FindFirstChild("Head") or model:FindFirstChildWhichIsA("BasePart", true))
+                if part then
+                    local lines = {}
+                    local userId = v.folder:GetAttribute("UserId")
+                    local p = userId and Players:GetPlayerByUserId(userId)
+                    if self.options.names then
+                        table.insert(lines, p and self:Name(p) or tostring(v.folder:GetAttribute("Name") or "Bot"))
+                    end
+                    if self.options.inventory then
+                        -- This game replicates the held item, not other entities' full hotbars.
+                        local held = v.folder:GetAttribute("Held")
+                        if held and held ~= "" then
+                            local def = Items.get(held)
+                            table.insert(lines, "Holding: " .. tostring(def and def.name or held))
+                        end
+                    end
+                    self:Mark(model, part, table.concat(lines, "\n"), Color3.fromRGB(255, 90, 90),
+                        self.options.players, #lines > 0, seen)
+                end
+            end
+        end
+    end
+    hub.playerTab:CreateText({text = "Custom entity ESP includes enemies and test bots. Inventory shows the replicated held item."})
+    local metrics = {attacks = 0}
+    local lastAttack, lastStatus, engaged = 0, 0, nil
+    hub:Connect(game:GetService("RunService").Heartbeat, function()
+        local now = os.clock()
+        local target
+        if active() then
+            target = choose()
+            if target and now - lastAttack >= 1 / cfg.cps then
+                lastAttack = now
+                if player:GetAttribute("Solo") == true and engaged ~= target.id then
+                    Controller.act("solo_engage")
+                    engaged = target.id
+                end
+                Controller.swingItem()
+                Controller.act("attack", target.id, Controller.selected, Controller.viewSnapTick)
+                metrics.attacks += 1
+            end
+        end
+        if now - lastStatus >= 0.25 then
+            lastStatus = now
+            status:Set(not cfg.enabled and "Kill aura: off" or
+                (inLobby() and "Kill aura: paused in lobby / safe zone" or
+                ("Kill aura: " .. (target and tostring(target.folder:GetAttribute("Name") or target.id) or "waiting for nearby enemy"))))
+        end
+    end)
+    local previousCleanup = hub.cleanupStuff
+    hub.cleanupStuff = function()
+        save()
+        if CameraCtl.compute == computeCamera then CameraCtl.compute = originalCompute end
+        if Net.packMove == packMove then Net.packMove = originalPackMove end
+        if Views.tickView == tickView then Views.tickView = originalTickView end
+        if cameraActive then CameraCtl.mode = originalMode end
+        if previousCleanup then previousCleanup() end
+    end
+    hub.upgrade = {config = cfg, metrics = metrics, choose = choose, save = save}
+    hub:Update()
+    main:Select()
+end
+

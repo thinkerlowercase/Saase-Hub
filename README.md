@@ -4,6 +4,7 @@ saase.....
 
 ## Supported games
 
+- +1 UPGRADE PER KILL
 - Arsenal
 - FPV Simulator [BETA] [REALISTIC]
 - Murder Mystery 2
@@ -13,3 +14,4 @@ saase.....
 ```lua
 loadstring(game:HttpGet("https://raw.githubusercontent.com/thinkerlowercase/Saase-Hub/main/loader.luau?v=" .. tostring(os.time())))()
 ```
+
